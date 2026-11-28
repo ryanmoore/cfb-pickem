@@ -269,7 +269,13 @@ pub async fn route<S: Storage>(
         ("POST", ["api", "admin", "seasons", year, "draft", "dry-run"]) => put_draft(storage, year, req, key, now, true).await,
         ("POST", ["api", "admin", "seasons", year, "publish"]) => publish_draft(storage, year, req, key).await,
         ("DELETE", ["api", "admin", "seasons", year, "draft"]) => delete_draft(storage, year, req, key).await,
-        (_, ["api", "me" | "seasons" | "history"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
+        ("GET", ["api", "requests"]) => my_requests(storage, identity, key).await,
+        ("POST", ["api", "requests"]) => add_request(storage, req, key, now).await,
+        ("GET", ["api", "admin", "requests"]) => all_requests(storage, false, req, key).await,
+        ("GET", ["api", "admin", "requests", "new"]) => all_requests(storage, true, req, key).await,
+        ("POST", ["api", "admin", "requests", id, "ingest"]) => ingest_request(storage, id, req, key, now).await,
+        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
+        | (_, ["api", "admin", "requests"] | ["api", "admin", "requests", "new"] | ["api", "admin", "requests", _, "ingest"])
         | (_, ["api", "seasons", _, "games", _, "result"])
         | (_, ["api", "admin", "seasons", _, "draft" | "publish"] | ["api", "admin", "seasons", _, "draft", "dry-run"]) => {
             Ok(Reply::error(405, "method not allowed"))
@@ -862,8 +868,9 @@ async fn record_result<S: Storage>(
     Ok(Reply::json(200, &serde_json::json!({ "generation": generation })))
 }
 
-/// The admin or the automation, or the reply that turns the caller away.
-async fn require_draft_editor<S: Storage>(
+/// The admin or the automation, or the reply that turns the caller away. The
+/// automation reaches only the routes that call this.
+async fn require_admin_or_automation<S: Storage>(
     storage: &S,
     req: &Request<'_>,
     email_key: &[u8],
@@ -883,7 +890,7 @@ async fn put_draft<S: Storage>(
     now: DateTime<Utc>,
     dry_run: bool,
 ) -> Result<Reply, S::Error> {
-    if let Err(reply) = require_draft_editor(storage, req, email_key).await? {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
         return Ok(reply);
     }
     let mut doc = match serde_json::from_slice::<SeasonDoc>(req.body) {
@@ -936,7 +943,7 @@ async fn delete_draft<S: Storage>(
     req: &Request<'_>,
     email_key: &[u8],
 ) -> Result<Reply, S::Error> {
-    if let Err(reply) = require_draft_editor(storage, req, email_key).await? {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
         return Ok(reply);
     }
     let season = match require_draft(storage, year).await? {
@@ -945,6 +952,81 @@ async fn delete_draft<S: Storage>(
     };
     storage.delete_draft(season.year).await?;
     Ok(Reply::json(200, &serde_json::json!({ "deleted": season.year })))
+}
+
+const MAX_REQUEST_CHARS: u32 = 2000;
+const REQUESTS_PER_PLAYER: u32 = 100;
+
+async fn my_requests<S: Storage>(storage: &S, identity: Identity<'_>, email_key: &[u8]) -> Result<Reply, S::Error> {
+    let user = match require_user(storage, identity, email_key).await? {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
+    let requests = storage.feature_requests(Some(user.id), false).await?;
+    Ok(Reply::json(200, &serde_json::json!({ "requests": requests })))
+}
+
+#[derive(Deserialize)]
+struct RequestBody {
+    body: String,
+}
+
+async fn add_request<S: Storage>(
+    storage: &S,
+    req: &Request<'_>,
+    email_key: &[u8],
+    now: DateTime<Utc>,
+) -> Result<Reply, S::Error> {
+    let user = match require_user(storage, req.identity, email_key).await? {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
+    let Ok(RequestBody { body }) = serde_json::from_slice(req.body) else {
+        return Ok(Reply::error(400, "body must be {\"body\": text}"));
+    };
+    let body = body.trim();
+    if body.is_empty() {
+        return Ok(Reply::error(422, "write something first"));
+    }
+    if body.chars().count() > MAX_REQUEST_CHARS as usize {
+        return Ok(Reply::error(422, &format!("keep it under {MAX_REQUEST_CHARS} characters")));
+    }
+    Ok(match storage.add_feature_request(user.id, body, now, REQUESTS_PER_PLAYER).await? {
+        Some(id) => Reply::json(201, &serde_json::json!({ "id": id })),
+        None => Reply::error(429, "You've reached the limit for requests."),
+    })
+}
+
+/// Everyone's requests, those not yet ingested first; `new_only` drops the rest.
+async fn all_requests<S: Storage>(
+    storage: &S,
+    new_only: bool,
+    req: &Request<'_>,
+    email_key: &[u8],
+) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let mut requests = storage.feature_requests(None, new_only).await?;
+    requests.sort_by_key(|r| r.ingested_at.is_some());
+    Ok(Reply::json(200, &serde_json::json!({ "requests": requests })))
+}
+
+async fn ingest_request<S: Storage>(
+    storage: &S,
+    id: &str,
+    req: &Request<'_>,
+    email_key: &[u8],
+    now: DateTime<Utc>,
+) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let found = match id.parse() {
+        Ok(id) => storage.ingest_feature_request(id, now).await?,
+        Err(_) => false,
+    };
+    Ok(if found { Reply::json(200, &serde_json::json!({})) } else { Reply::error(404, "no such request") })
 }
 
 #[cfg(test)]
@@ -964,6 +1046,7 @@ mod tests {
         picks: RefCell<Vec<Pick>>,
         ranks: RefCell<Vec<PlayoffRank>>,
         status: RefCell<Vec<PlayoffStatus>>,
+        requests: RefCell<Vec<(UserId, FeatureRequest)>>,
         results: RefCell<Vec<GameResult>>,
         format: PlayoffFormat,
         /// Bracket games, their slots and teams, on top of the two bowls.
@@ -1069,6 +1152,7 @@ mod tests {
             bracket: Default::default(),
             generation: Cell::new(1),
             status: RefCell::new(vec![]),
+            requests: RefCell::new(vec![]),
             versions: RefCell::new([(2, "v0".to_string())].into()),
         }
     }
@@ -1201,6 +1285,27 @@ mod tests {
             all_ranks.extend_from_slice(ranks);
             self.generation.set(self.generation.get() + 1);
             Ok(Some(self.generation.get()))
+        }
+        async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>, ()> {
+            let all = self.requests.borrow();
+            let wanted = all.iter().filter(|(u, r)| user.is_none_or(|w| w == *u) && !(new_only && r.ingested_at.is_some()));
+            Ok(wanted.map(|(_, r)| r.clone()).rev().collect())
+        }
+        async fn add_feature_request(&self, user: UserId, body: &str, at: DateTime<Utc>, limit: u32) -> Result<Option<i64>, ()> {
+            let mut all = self.requests.borrow_mut();
+            if all.iter().filter(|(u, _)| *u == user).count() >= limit as usize {
+                return Ok(None);
+            }
+            let id = all.len() as i64 + 1;
+            let display_name = self.users.iter().find(|u| u.id == user).unwrap().display_name.clone();
+            all.push((user, FeatureRequest { id, display_name, body: body.into(), created_at: at.to_rfc3339(), ingested_at: None }));
+            Ok(Some(id))
+        }
+        async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, ()> {
+            let mut all = self.requests.borrow_mut();
+            let Some((_, r)) = all.iter_mut().find(|(_, r)| r.id == id) else { return Ok(false) };
+            r.ingested_at.get_or_insert(at.to_rfc3339());
+            Ok(true)
         }
         async fn record_result(&self, _: SeasonId, result: GameResult) -> Result<u64, ()> {
             let mut all = self.results.borrow_mut();
@@ -1685,5 +1790,82 @@ mod tests {
         assert_eq!(body["games"].as_array().unwrap().len(), 13);
         assert!(body.get("playoff").is_none());
         assert_eq!(get(&fake, "/api/seasons/2023/standings", None).1["playoff_ranked"], false);
+    }
+
+    const BOT: Identity = Identity::Automation;
+
+    #[test]
+    fn requests_are_for_known_players_only() {
+        let fake = pool();
+        let body = r#"{"body":"Dark mode"}"#;
+        for (who, status) in [(Identity::Anonymous, 401), (Identity::Email("stranger@example.com"), 403), (BOT, 403)] {
+            assert_eq!(send(&fake, "POST", "/api/requests", who, body).0, status);
+            assert_eq!(get(&fake, "/api/requests", who).0, status);
+        }
+        assert!(fake.requests.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_request_is_trimmed_bounded_and_listed_newest_first() {
+        let fake = pool();
+        let post = |body: &str| send(&fake, "POST", "/api/requests", Some(BO), &serde_json::json!({ "body": body }).to_string());
+        assert_eq!(post("  First idea \n").0, 201);
+        assert_eq!(post("Second idea").0, 201);
+        assert_eq!(post(" \n ").0, 422);
+        assert_eq!(post(&"x".repeat(2001)).0, 422);
+        assert_eq!(post(&"é".repeat(2000)).0, 201);
+        assert_eq!(send(&fake, "POST", "/api/requests", Some(BO), "{}").0, 400);
+
+        let (_, mine) = get(&fake, "/api/requests", Some(BO));
+        let bodies: Vec<_> = mine["requests"].as_array().unwrap().iter().map(|r| r["body"].as_str().unwrap().chars().take(6).collect::<String>()).collect();
+        assert_eq!(bodies, ["éééééé", "Second", "First "]);
+        assert!(get(&fake, "/api/requests", Some(ANN)).1["requests"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_player_can_have_a_hundred_requests_in_all_and_ingested_ones_count() {
+        let fake = pool();
+        let post = |who| send(&fake, "POST", "/api/requests", Some(who), r#"{"body":"idea"}"#);
+        for _ in 0..100 {
+            assert_eq!(post(BO).0, 201);
+        }
+        let (status, body) = post(BO);
+        assert_eq!(status, 429);
+        assert!(!body["error"].as_str().unwrap().contains("100"));
+        assert_eq!(send(&fake, "POST", "/api/admin/requests/1/ingest", BOT, "{}").0, 200);
+        assert_eq!(post(BO).0, 429);
+        assert_eq!(post(ANN).0, 201);
+    }
+
+    #[test]
+    fn the_admin_and_the_automation_read_and_ingest_requests_and_others_cannot() {
+        let fake = pool();
+        send(&fake, "POST", "/api/requests", Some(BO), r#"{"body":"one"}"#);
+        send(&fake, "POST", "/api/requests", Some(BO), r#"{"body":"two"}"#);
+        for path in ["/api/admin/requests", "/api/admin/requests/new"] {
+            assert_eq!(get(&fake, path, None).0, 401);
+            assert_eq!(get(&fake, path, Some(BO)).0, 403);
+        }
+        assert_eq!(send(&fake, "POST", "/api/admin/requests/1/ingest", Some(BO), "{}").0, 403);
+        assert_eq!(send(&fake, "POST", "/api/admin/requests/1/ingest", None, "{}").0, 401);
+        assert_eq!(fake.requests.borrow()[0].1.ingested_at, None);
+
+        let listed = |who: Identity, path| {
+            let (status, body) = get(&fake, path, who);
+            assert_eq!(status, 200);
+            body["requests"].as_array().unwrap().iter().map(|r| (r["body"].as_str().unwrap().to_string(), r["display_name"].as_str().unwrap().to_string(), r["ingested_at"].is_null())).collect::<Vec<_>>()
+        };
+        let row = |body: &str, new| (body.to_string(), "Bo".to_string(), new);
+        assert_eq!(listed(BOT, "/api/admin/requests"), [row("two", true), row("one", true)]);
+
+        assert_eq!(send(&fake, "POST", "/api/admin/requests/1/ingest", BOT, "{}").0, 200);
+        let first = fake.requests.borrow()[0].1.ingested_at.clone();
+        assert!(first.is_some());
+        assert_eq!(send(&fake, "POST", "/api/admin/requests/9/ingest", BOT, "{}").0, 404);
+
+        assert_eq!(listed(Some(ANN).into(), "/api/admin/requests"), [row("two", true), row("one", false)]);
+        assert_eq!(listed(BOT, "/api/admin/requests/new"), [row("two", true)]);
+        let (_, mine) = get(&fake, "/api/requests", Some(BO));
+        assert_eq!(mine["requests"][1]["ingested_at"], first.unwrap());
     }
 }

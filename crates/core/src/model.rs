@@ -84,6 +84,16 @@ pub fn email_hash(key: &[u8], raw: &str) -> EmailHash {
     EmailHash::from_digest(&mac.finalize().into_bytes())
 }
 
+/// A player's suggestion; `ingested_at` is set once it has been marked handled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureRequest {
+    pub id: i64,
+    pub display_name: String,
+    pub body: String,
+    pub created_at: String,
+    pub ingested_at: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: UserId,

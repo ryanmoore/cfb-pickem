@@ -30,6 +30,17 @@ async function get<T>(path: string): Promise<T> {
   return body as T;
 }
 
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const reply = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(reply?.error ?? `Request failed (${res.status})`);
+  return reply as T;
+}
+
 export const fetchMe = () => get<Me>("/api/me");
 export const fetchSeasons = () =>
   get<{ seasons: Season[] }>("/api/seasons").then((r) => r.seasons);
@@ -200,3 +211,11 @@ export const dryRunDraft = (year: number, doc: string) => adminCall<{ summary: L
 export const applyDraft = (year: number, doc: string) => adminCall<{ summary: LoadSummary }>("PUT", `${year}/draft`, doc);
 export const publishDraft = (year: number) => adminCall<unknown>("POST", `${year}/publish`);
 export const deleteDraft = (year: number) => adminCall<unknown>("DELETE", `${year}/draft`);
+
+export type FeatureRequest = { id: number; display_name: string; body: string; created_at: string; ingested_at: string | null };
+
+export const fetchMyRequests = () => get<{ requests: FeatureRequest[] }>("/api/requests").then((r) => r.requests);
+export const submitRequest = (body: string) => send<{ id: number }>("POST", "/api/requests", { body });
+/** Admins only; those not yet ingested come first. */
+export const fetchAllRequests = () => get<{ requests: FeatureRequest[] }>("/api/admin/requests").then((r) => r.requests);
+export const ingestRequest = (id: number) => send<unknown>("POST", `/api/admin/requests/${id}/ingest`);

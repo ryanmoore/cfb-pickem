@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchMe } from "./api";
 import { Admin } from "./Admin";
 import { History } from "./History";
 import { MyPicks } from "./picks/MyPicks";
 import { PicksPage } from "./Progress";
+import { Suggest } from "./Suggest";
 import { SignIn } from "./SignIn";
 import { Standings } from "./Standings";
 import { PanelError, SeasonPill, SeasonProvider, seasonHref, useSeason } from "./ui";
@@ -15,6 +16,35 @@ const PAGES: { path: string; label: string; icon: string; seasonal: boolean; vie
   { path: "/my-picks", label: "My picks", icon: "✏️", seasonal: true, view: <MyPicks /> },
   { path: "/history", label: "History", icon: "📜", seasonal: false, view: <History /> },
 ];
+
+/** A known player's initials; a button opening the account menu. */
+function PlayerMenu({ text, label }: { text: string; label: string }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => root.current?.contains(e.target as Node) || setOpen(false);
+    const escape = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  return (
+    <div className="me-menu" ref={root}>
+      <button className="me" aria-label={label} title={label} aria-expanded={open} aria-controls="me-links" onClick={() => setOpen(!open)}>
+        {text}
+      </button>
+      {open && (
+        <nav id="me-links" className="me-links" aria-label="Account">
+          <a href="/suggest" onClick={() => setOpen(false)}>💡 Suggest a feature</a>
+        </nav>
+      )}
+    </div>
+  );
+}
 
 function MeBadge() {
   const { data: me, error } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
@@ -31,9 +61,13 @@ function MeBadge() {
           ⚙️
         </a>
       )}
-      <span className="me" role="img" aria-label={label} title={label}>
-        {text}
-      </span>
+      {me.known ? (
+        <PlayerMenu text={text} label={label} />
+      ) : (
+        <span className="me" role="img" aria-label={label} title={label}>
+          {text}
+        </span>
+      )}
     </>
   );
 }
@@ -67,9 +101,11 @@ export function App() {
   const path = location.pathname.replace(/(.)\/$/, "$1");
   const page = PAGES.find((p) => p.path === path) ?? (path === "/signin"
       ? { path, seasonal: false, view: <SignIn /> }
-      : path === "/admin"
-        ? { path, seasonal: false, view: <Admin /> }
-        : PAGES[0]);
+      : path === "/suggest"
+        ? { path, seasonal: false, view: <Suggest /> }
+        : path === "/admin"
+          ? { path, seasonal: false, view: <Admin /> }
+          : PAGES[0]);
   return (
     <SeasonProvider>
       <header className="app-hd">

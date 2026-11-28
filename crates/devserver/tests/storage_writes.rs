@@ -102,3 +102,26 @@ fn writes_bump_the_generation_and_failed_writes_change_nothing() {
     assert_eq!(pollster::block_on(storage.results_for_season(SeasonId(1))).unwrap(), vec![result]);
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn feature_requests_stop_at_the_limit_and_keep_the_first_ingest_time() {
+    let storage = create(std::path::Path::new(":memory:")).unwrap();
+    storage.conn.execute_batch("INSERT INTO app_user (id, display_name, created_at) VALUES (1, 'p', 't'), (2, 'q', 't');").unwrap();
+    let at = |s: &str| s.parse().unwrap();
+    let add = |user: i64, limit| pollster::block_on(storage.add_feature_request(UserId(user), "idea", at("2024-01-01T00:00:00Z"), limit)).unwrap();
+    assert_eq!(add(1, 2), Some(1));
+    assert_eq!(add(1, 2), Some(2));
+    assert_eq!(add(1, 2), None);
+    assert_eq!(add(2, 2), Some(3));
+
+    let ingest = |id, time| pollster::block_on(storage.ingest_feature_request(id, at(time))).unwrap();
+    assert!(ingest(1, "2024-02-01T00:00:00Z"));
+    assert!(ingest(1, "2024-03-01T00:00:00Z"));
+    assert!(!ingest(9, "2024-03-01T00:00:00Z"));
+    let list = |user, new_only| pollster::block_on(storage.feature_requests(user, new_only)).unwrap();
+    let all = list(None, false);
+    assert_eq!(all.iter().map(|r| r.id).collect::<Vec<_>>(), [3, 2, 1]);
+    assert_eq!(all[2].ingested_at.as_deref(), Some("2024-02-01T00:00:00Z"));
+    assert_eq!(list(None, true).len(), 2);
+    assert_eq!(list(Some(UserId(2)), false).len(), 1);
+}

@@ -3,10 +3,16 @@
 //! Parameters are numbered (`?1`), which both bind by position. Timestamps
 //! are written as RFC 3339 UTC, the form [`crate::model`] parses.
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::model::PlayoffFormat;
 use crate::season_doc::SeasonDoc;
+
+/// A time as the statements store it.
+pub fn stamp(t: DateTime<Utc>) -> String {
+    t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
 
 pub const SEASONS: &str = "SELECT id, year, locks_at, generation, playoff_format, practice, draft FROM season";
 
@@ -51,6 +57,22 @@ pub const USER_BY_EMAIL_HASH: &str =
     "SELECT id, email_hash, display_name, is_admin FROM app_user WHERE email_hash = ?1";
 
 pub const USERS: &str = "SELECT id, email_hash, display_name, is_admin FROM app_user ORDER BY id";
+
+/// Parameters: user (or null for everyone's), 1 to leave out ingested ones.
+pub const FEATURE_REQUESTS: &str = "SELECT r.id, u.display_name, r.body, r.created_at, r.ingested_at
+     FROM feature_request r JOIN app_user u ON u.id = r.user_id
+     WHERE (?1 IS NULL OR r.user_id = ?1) AND (?2 = 0 OR r.ingested_at IS NULL)
+     ORDER BY r.id DESC";
+
+/// Parameters: user, body, created_at, the most one user may have. Inserts
+/// nothing at the limit, so the count and the insert cannot race.
+pub const ADD_FEATURE_REQUEST: &str = "INSERT INTO feature_request (user_id, body, created_at)
+     SELECT ?1, ?2, ?3 WHERE (SELECT count(*) FROM feature_request WHERE user_id = ?1) < ?4
+     RETURNING id";
+
+/// Parameters: id, time. An earlier time is kept.
+pub const INGEST_FEATURE_REQUEST: &str =
+    "UPDATE feature_request SET ingested_at = COALESCE(ingested_at, ?2) WHERE id = ?1 RETURNING id";
 
 pub const PLAYOFF_RANKS_FOR_SEASON: &str = "SELECT user_id, team_season_id, rank
      FROM playoff_rank WHERE season_id = ?1 ORDER BY user_id, rank DESC";
@@ -209,6 +231,9 @@ pub const ALL: &[&str] = &[
     PICKS_FOR_SEASON,
     USER_BY_EMAIL_HASH,
     USERS,
+    FEATURE_REQUESTS,
+    ADD_FEATURE_REQUEST,
+    INGEST_FEATURE_REQUEST,
     PLAYOFF_RANKS_FOR_SEASON,
     PICKS_VERSION,
     DELETE_PICKS,

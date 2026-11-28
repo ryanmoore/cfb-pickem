@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { applyDraft, deleteDraft, dryRunDraft, fetchMe, publishDraft, type AdminResult, type LoadSummary, type Season } from "./api";
+import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, ingestRequest, publishDraft, type AdminResult, type FeatureRequest, type LoadSummary, type Season } from "./api";
 import { documentYear } from "./admin";
+import { requestDate } from "./Suggest";
 import { formatKickoff } from "./picks/kickoff";
 import { PanelError, Skeleton, useSeasons } from "./ui";
 import "./admin.css";
@@ -139,6 +140,36 @@ function Drafts() {
   );
 }
 
+function RequestRow({ request }: { request: FeatureRequest }) {
+  const qc = useQueryClient();
+  const [error, setError] = useState<Error | null>(null);
+  const ingest = () => ingestRequest(request.id).then(() => qc.invalidateQueries({ queryKey: ["admin-requests"] }), setError);
+  return (
+    <li>
+      <p>{request.body}</p>
+      <small>
+        {request.display_name}, {requestDate(request.created_at)}
+        {request.ingested_at ? <b className="seen">Ingested</b> : <button onClick={ingest}>Mark ingested</button>}
+      </small>
+      {error && <PanelError error={error} />}
+    </li>
+  );
+}
+
+function Requests() {
+  const { data, error } = useQuery({ queryKey: ["admin-requests"], queryFn: fetchAllRequests });
+  return (
+    <section className="panel">
+      <h2>Requests</h2>
+      {error ? <PanelError error={error} /> : !data ? <Skeleton lines={2} /> : data.length ? (
+        <ul className="requests">{data.map((r) => <RequestRow key={r.id} request={r} />)}</ul>
+      ) : (
+        <p>No requests.</p>
+      )}
+    </section>
+  );
+}
+
 /** Loads a season from a document, previews the draft and publishes it; admins only. */
 export function Admin() {
   const { data: me, error } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
@@ -150,6 +181,7 @@ export function Admin() {
       <h2 className="label">Admin</h2>
       <DocumentPanel />
       <Drafts />
+      <Requests />
     </div>
   );
 }

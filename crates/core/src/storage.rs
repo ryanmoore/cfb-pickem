@@ -5,7 +5,7 @@
 //! Because both sit behind this one trait, the two build paths differ only in
 //! their adapter — there is no second copy of the rules to drift.
 
-use crate::model::{EmailHash, Event, Game, GameResult, GameSlot, Pick, PlayoffRank, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
+use crate::model::{EmailHash, Event, FeatureRequest, Game, GameResult, GameSlot, Pick, PlayoffRank, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
 use chrono::{DateTime, Utc};
 use crate::season_doc::SeasonDoc;
 
@@ -94,6 +94,17 @@ pub trait Storage {
 
     /// Delete a draft season with everything in it; a published season is left alone.
     async fn delete_draft(&self, year: u16) -> Result<(), Self::Error>;
+
+    /// Feature requests newest first: one player's (`user`) or everyone's,
+    /// and with `new_only` just those not yet ingested.
+    async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>, Self::Error>;
+
+    /// Store a request unless `user` already has `limit` of them; the new id,
+    /// or `None` at the limit.
+    async fn add_feature_request(&self, user: UserId, body: &str, created_at: DateTime<Utc>, limit: u32) -> Result<Option<i64>, Self::Error>;
+
+    /// Mark a request ingested, keeping an earlier time; `false` when there is no such request.
+    async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, Self::Error>;
 
     /// Record a winner and bump the season's generation in one transaction.
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error>;

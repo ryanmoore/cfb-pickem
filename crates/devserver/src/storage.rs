@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use pickem_core::sql;
 use pickem_core::{
-    email_hash, Archive, EmailHash, Event, EventId, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
+    email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
     SlotSource, SeasonDoc, Storage, Team, TeamId, TeamSeasonId, User, UserId,
 };
 use rusqlite::types::{Type, Value};
@@ -211,7 +211,7 @@ impl Storage for SqliteStorage {
 
     async fn replace_draft(&self, doc: &SeasonDoc, created_at: DateTime<Utc>) -> Result<(), Self::Error> {
         let tx = self.conn.unchecked_transaction()?;
-        for (statement, args) in sql::replace_draft(doc, &created_at.format("%Y-%m-%dT%H:%M:%SZ").to_string()) {
+        for (statement, args) in sql::replace_draft(doc, &sql::stamp(created_at)) {
             let args = args.into_iter().map(|a| match a {
                 sql::Arg::Int(n) => Value::Integer(n),
                 sql::Arg::Text(t) => Value::Text(t),
@@ -227,6 +227,20 @@ impl Storage for SqliteStorage {
 
     async fn delete_draft(&self, year: u16) -> Result<(), Self::Error> {
         self.conn.execute(sql::DELETE_DRAFT, [year]).map(drop)
+    }
+
+    async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>, Self::Error> {
+        let mut stmt = self.conn.prepare(sql::FEATURE_REQUESTS)?;
+        let rows = stmt.query_map(params![user.map(|u| u.0), new_only], feature_request_row)?;
+        rows.collect()
+    }
+
+    async fn add_feature_request(&self, user: UserId, body: &str, created_at: DateTime<Utc>, limit: u32) -> Result<Option<i64>, Self::Error> {
+        self.conn.query_row(sql::ADD_FEATURE_REQUEST, params![user.0, body, sql::stamp(created_at), limit], |r| r.get(0)).optional()
+    }
+
+    async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, Self::Error> {
+        Ok(self.conn.query_row(sql::INGEST_FEATURE_REQUEST, params![id, sql::stamp(at)], |_| Ok(())).optional()?.is_some())
     }
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error> {
@@ -303,6 +317,10 @@ fn pick_row(r: &Row) -> rusqlite::Result<Pick> {
 
 fn rank_row(r: &Row) -> rusqlite::Result<PlayoffRank> {
     Ok(PlayoffRank { user_id: UserId(r.get(0)?), team_season_id: TeamSeasonId(r.get(1)?), rank: r.get(2)? })
+}
+
+fn feature_request_row(r: &Row) -> rusqlite::Result<FeatureRequest> {
+    Ok(FeatureRequest { id: r.get(0)?, display_name: r.get(1)?, body: r.get(2)?, created_at: r.get(3)?, ingested_at: r.get(4)? })
 }
 
 fn user_row(r: &Row) -> rusqlite::Result<User> {

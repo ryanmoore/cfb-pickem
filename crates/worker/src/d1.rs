@@ -6,7 +6,7 @@
 use chrono::{DateTime, Utc};
 use pickem_core::sql;
 use pickem_core::{
-    Archive, EmailHash, Event, EventId, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
+    Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
     SlotSource, Storage, Team, TeamId, TeamSeason, TeamSeasonId, User, UserId, SeasonDoc,
 };
 use serde::de::DeserializeOwned;
@@ -30,6 +30,11 @@ struct StatusRow {
     user_id: i64,
     done: i64,
     moves: u32,
+}
+
+#[derive(Deserialize)]
+struct IdRow {
+    id: i64,
 }
 
 #[derive(Deserialize)]
@@ -353,7 +358,7 @@ impl Storage for D1Storage {
 
     async fn replace_draft(&self, doc: &SeasonDoc, created_at: DateTime<Utc>) -> Result<()> {
         let mut statements = Vec::new();
-        for (statement, args) in sql::replace_draft(doc, &created_at.format("%Y-%m-%dT%H:%M:%SZ").to_string()) {
+        for (statement, args) in sql::replace_draft(doc, &sql::stamp(created_at)) {
             let args: Vec<JsValue> = args
                 .into_iter()
                 .map(|a| match a {
@@ -372,6 +377,21 @@ impl Storage for D1Storage {
 
     async fn delete_draft(&self, year: u16) -> Result<()> {
         self.0.prepare(sql::DELETE_DRAFT).bind(&[year.into()])?.run().await.map(drop)
+    }
+
+    async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>> {
+        self.query(sql::FEATURE_REQUESTS, &[user.map_or(JsValue::NULL, |u| num(u.0)), num(new_only.into())]).await
+    }
+
+    async fn add_feature_request(&self, user: UserId, body: &str, created_at: DateTime<Utc>, limit: u32) -> Result<Option<i64>> {
+        let args = [num(user.0), body.into(), sql::stamp(created_at).into(), num(limit.into())];
+        let rows: Vec<IdRow> = self.query(sql::ADD_FEATURE_REQUEST, &args).await?;
+        Ok(rows.first().map(|r| r.id))
+    }
+
+    async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool> {
+        let rows: Vec<IdRow> = self.query(sql::INGEST_FEATURE_REQUEST, &[num(id), sql::stamp(at).into()]).await?;
+        Ok(!rows.is_empty())
     }
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64> {
