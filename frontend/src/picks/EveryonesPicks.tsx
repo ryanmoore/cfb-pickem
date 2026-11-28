@@ -17,7 +17,7 @@ export function PickRows({ rows, max, flip, earn }: { rows: Row[]; max: number; 
   return (
     <ul className={"pr" + (flip ? " flip" : "")}>
       {rows.map((r) => (
-        <li key={r.name} className={r.me ? "mine" : undefined}>
+        <li key={r.id} className={r.me ? "mine" : undefined}>
           <span className="nm">{r.name}</span>
           {r.points !== null && (
             <b className={`pt ${r.status}`} style={{ "--t": r.points / max } as CSSProperties}>{r.points}</b>
@@ -97,7 +97,7 @@ export function PlayoffSummary({ year, teams, games, players }: { year: number; 
   const avg = (t: ApiTeam) => rowsOf.get(t.team_season_id)!.reduce((n, r) => n + (r.points ?? 0), 0) / Math.max(1, rowsOf.get(t.team_season_id)!.length);
   const favourite = [...ordered.slice(0, alive || undefined)].sort((a, b) => avg(b) - avg(a))[0];
   const board = standings.data && playoffBoard(standings.data.standings);
-  const me = board?.find((r) => r.name === players.find((p) => p.is_me)?.display_name);
+  const me = board?.find((r) => r.id === players.find((p) => p.is_me)?.id);
   return (
     <div className="po">
       <div className="po-top">
@@ -116,7 +116,7 @@ export function PlayoffSummary({ year, teams, games, players }: { year: number; 
             <summary>Playoff points so far</summary>
             <ol>
               {board.map((r) => (
-                <li key={r.name} className={r.name === me?.name ? "mine" : undefined}>
+                <li key={r.id} className={r.id === me?.id ? "mine" : undefined}>
                   <span>{r.place}.</span>
                   <span className="nm">{r.name}</span>
                   <b>{fmt(r.points)}</b>
@@ -136,7 +136,7 @@ function YourPlace({ year, games, players }: { year: number; games: ApiGame[]; p
   const me = players.find((p) => p.is_me);
   if (!me) return null;
   const live = livePicks(games, me, Date.now());
-  const place = standings.data && placeBlock(standings.data.standings, me.display_name);
+  const place = standings.data && placeBlock(standings.data.standings, me.id);
   const neighbour = (s: Standing, arrow: string) => (
     <span>{arrow} {s.display_name} <b>{fmt(s.total)}</b> <small>({s.total === place!.me.total ? "tied" : `${s.total > place!.me.total ? "+" : "−"}${fmt(Math.abs(s.total - place!.me.total))}`})</small></span>
   );

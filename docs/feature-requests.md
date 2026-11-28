@@ -13,3 +13,7 @@ is trimmed and holds 1 to 2,000 characters.
 | `POST /api/admin/requests/{id}/ingest` | admin or automation | mark one ingested; repeating keeps the first time |
 
 Ingested means an admin or the automation has marked the request handled.
+
+## Changing a name
+
+`PUT /api/me` `{"display_name": text}` renames the caller (`/name`): trimmed, 1 to 30 characters, no control characters (422); 409 when another player's name matches ignoring case and spaces (migration 0010's unique index decides). A rename relabels past seasons too; list responses carry `id` for keys and matching.

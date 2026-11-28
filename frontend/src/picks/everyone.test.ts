@@ -20,7 +20,7 @@ describe("gameState", () => {
 
 it("sides list each team's pickers by points and shade by the game's result", () => {
   const pick = (name: string, slot_id: number, confidence: number): Players[number] =>
-    ({ display_name: name, is_me: false, picks: [{ game_id: 1, slot_id, confidence }], playoff: [], playoff_done: true });
+    ({ id: 0, display_name: name, is_me: false, picks: [{ game_id: 1, slot_id, confidence }], playoff: [], playoff_done: true });
   const [a, b] = gameSides(game(1, "2030-12-20T09:00:00Z", 10), [pick("Bo", 10, 3), pick("Al", 10, 3), pick("Cy", 11, 9), pick("Di", 10, 7)]);
   expect(a.rows.map((r) => r.name)).toEqual(["Di", "Al", "Bo"]);
   expect([a.status, a.total, b.status, b.total]).toEqual(["won", 13, "lost", 9]);
@@ -37,22 +37,22 @@ it("playoff places tie on equal points and order the rest by points then name", 
 });
 
 describe("placeBlock", () => {
-  const st = (display_name: string, rank: number, total: number) => ({ display_name, rank, total }) as Standing;
-  const board = [st("Ann", 1, 30), st("Bo", 2, 20), st("Cy", 2, 20), st("Di", 4, 5)];
+  const st = (id: number, display_name: string, rank: number, total: number) => ({ id, display_name, rank, total }) as Standing;
+  const board = [st(1, "Ann", 1, 30), st(2, "Bo", 2, 20), st(3, "Cy", 2, 20), st(4, "Di", 4, 5)];
   it.each([
-    ["first: only a neighbour below", "Ann", undefined, "Bo"],
-    ["tied: neighbours on either side, tie order by name", "Cy", "Bo", "Di"],
-    ["last: only a neighbour above", "Di", "Cy", undefined],
-    ["no row", "Ed", undefined, undefined],
-  ])("%s", (_, name, above, below) => {
-    const b = placeBlock(board, name);
+    ["first: only a neighbour below", 1, undefined, "Bo"],
+    ["tied: neighbours on either side, tie order by name", 3, "Bo", "Di"],
+    ["last: only a neighbour above", 4, "Cy", undefined],
+    ["no row", 5, undefined, undefined],
+  ])("%s", (_, id, above, below) => {
+    const b = placeBlock(board, id);
     expect([b?.above?.display_name, b?.below?.display_name]).toEqual([above, below]);
-    expect(b === null).toBe(name === "Ed");
+    expect(b === null).toBe(id === 5);
   });
 });
 
 it("livePicks lists underway games with the viewer's side, or none when they skipped it", () => {
-  const me = { display_name: "Ann", is_me: true, picks: [{ game_id: 1, slot_id: 11, confidence: 7 }], playoff: [], playoff_done: true } as Players[number];
+  const me = { id: 1, display_name: "Ann", is_me: true, picks: [{ game_id: 1, slot_id: 11, confidence: 7 }], playoff: [], playoff_done: true } as Players[number];
   const games = [game(1, "2030-12-20T09:00:00Z"), game(2, "2030-12-20T09:00:00Z"), game(3, "2030-12-20T18:00:00Z"), game(4, "2030-12-20T09:00:00Z", 40)];
   expect(livePicks(games, me, now).map((l) => [l.game.id, l.side?.id ?? null, l.points])).toEqual([[1, 11, 7], [2, null, null]]);
 });

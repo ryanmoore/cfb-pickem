@@ -9,6 +9,7 @@ export type Season = {
 
 export type Standing = {
   rank: number;
+  id: number;
   display_name: string;
   bowls: number;
   playoff: number;
@@ -21,7 +22,7 @@ export type Standing = {
 export type Me =
   | { signed_in: false }
   | { signed_in: true; known: false }
-  | { signed_in: true; known: true; display_name: string; is_admin: boolean };
+  | { signed_in: true; known: true; id: number; display_name: string; is_admin: boolean };
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(path, { headers: { Accept: "application/json" } });
@@ -42,6 +43,7 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const fetchMe = () => get<Me>("/api/me");
+export const renameMe = (display_name: string) => send<{ display_name: string }>("PUT", "/api/me", { display_name });
 export const fetchSeasons = () =>
   get<{ seasons: Season[] }>("/api/seasons").then((r) => r.seasons);
 export const fetchStandings = (year: number) =>
@@ -97,11 +99,11 @@ export type PicksResponse = {
   /** Version of the caller's own set; null when they have none. */
   version: string | null;
   playoff_done: boolean;
-  players: ({ display_name: string; is_me: boolean } & PicksDoc)[];
+  players: ({ id: number; display_name: string; is_me: boolean } & PicksDoc)[];
 };
 
 /** `playoff_state` is present only in a season that ranks its playoff teams: left as shuffled, changed a few times, or confirmed. */
-export type Progress = { display_name: string; picked: number; total: number; playoff_state?: "untouched" | "started" | "done" };
+export type Progress = { id: number; display_name: string; picked: number; total: number; playoff_state?: "untouched" | "started" | "done" };
 
 export type History = {
   /** Newest first. */
@@ -115,11 +117,12 @@ export type History = {
     last: string[];
   }[];
   players: {
+    id: number;
     name: string;
     results: { year: number; rank: number; field: number; points: number; winner: number }[];
   }[];
-  medals: { name: string; gold: number; silver: number; bronze: number }[];
-  coal_club: { name: string; coal: number; so_close: number; seasons: number; avg_rank: number }[];
+  medals: { id: number; name: string; gold: number; silver: number; bronze: number }[];
+  coal_club: { id: number; name: string; coal: number; so_close: number; seasons: number; avg_rank: number }[];
 };
 
 export const fetchHistory = () => get<History>("/api/history");

@@ -267,6 +267,7 @@ table.medals { width: 100%; border-collapse: separate; border-spacing: 0 6px; }
 .requests p { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .requests small { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; color: var(--muted); }
 .requests .seen { color: var(--turf-dk); background: var(--mint); border-radius: 999px; padding: 1px 8px; font-size: 0.72rem; }
+.suggest input { display: block; box-sizing: border-box; width: 100%; margin: 10px 0; padding: 8px; border: 1px solid var(--edge); border-radius: 12px; font: inherit; }
 .suggest textarea { display: block; width: 100%; min-height: 7rem; margin: 10px 0; padding: 8px; border: 1px solid var(--edge); border-radius: 12px; font: inherit; }
 .suggest .actions { display: flex; margin-top: 10px; }
 .suggest .actions button { flex: 1 1 8rem; }

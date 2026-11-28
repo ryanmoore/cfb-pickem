@@ -81,3 +81,12 @@ fn history_counts_finished_real_seasons_only() {
     assert_eq!(get(&storage, "/api/seasons")["seasons"][2]["practice"], json!(true));
     assert_eq!(get(&storage, "/api/seasons/2021/standings")["standings"][0]["display_name"], json!("Di"));
 }
+
+#[test]
+fn a_renamed_player_keeps_their_medals_under_the_new_name() {
+    let storage = seed(&[Spec { year: 2019, locks_at: "2019-12-01T00:00:00Z", practice: false, decided: true, scores: &[("Ann", 2), ("Bo", 1)] }]);
+    assert!(pollster::block_on(pickem_core::Storage::rename_user(&storage, pickem_core::UserId(1), "Zed")).unwrap());
+    let h = get(&storage, "/api/history");
+    assert_eq!(h["medals"][0], json!({"id": 1, "name": "Zed", "gold": 1, "silver": 0, "bronze": 0}));
+    assert_eq!(h["seasons"][0]["podium"][0], json!({"rank": 1, "names": ["Zed"]}));
+}

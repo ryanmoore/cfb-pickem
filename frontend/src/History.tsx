@@ -26,9 +26,9 @@ function Banners({ seasons }: { seasons: Data["seasons"] }) {
 }
 
 function MedalTable({ medals, players }: { medals: Data["medals"]; players: Data["players"] }) {
-  const played = new Map(players.map((p) => [p.name, p.results.length]));
+  const played = new Map(players.map((p) => [p.id, p.results.length]));
   // Everyone who has played gets a row, medals or not, so the seasons column covers the whole group.
-  const rows = [...medals, ...players.filter((p) => !medals.some((m) => m.name === p.name)).map((p) => ({ name: p.name, gold: 0, silver: 0, bronze: 0 }))];
+  const rows = [...medals, ...players.filter((p) => !medals.some((m) => m.id === p.id)).map((p) => ({ id: p.id, name: p.name, gold: 0, silver: 0, bronze: 0 }))];
   return (
     <table className="medals">
       <thead>
@@ -42,12 +42,12 @@ function MedalTable({ medals, players }: { medals: Data["medals"]; players: Data
       </thead>
       <tbody>
         {rows.map((m) => (
-          <tr key={m.name}>
+          <tr key={m.id}>
             <td>{m.name}</td>
             {[m.gold, m.silver, m.bronze].map((n, i) => (
               <td key={i} className={n ? "" : "z"}>{n}</td>
             ))}
-            <td className="seasons">{played.get(m.name) ?? 0}</td>
+            <td className="seasons">{played.get(m.id) ?? 0}</td>
           </tr>
         ))}
       </tbody>
@@ -100,7 +100,7 @@ function CoalClub({ data }: { data: Data }) {
         </thead>
         <tbody>
           {club.map((c) => (
-            <tr key={c.name}>
+            <tr key={c.id}>
               <td>{c.name}</td>
               <td className={c.coal ? "" : "z"}>
                 {c.coal ? <span className="coals" role="img" aria-label={String(c.coal)}>{Array.from({ length: c.coal }, (_, i) => <span key={i} className="coal" />)}</span> : 0}

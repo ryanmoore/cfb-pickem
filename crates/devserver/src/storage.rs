@@ -229,6 +229,10 @@ impl Storage for SqliteStorage {
         self.conn.execute(sql::DELETE_DRAFT, [year]).map(drop)
     }
 
+    async fn rename_user(&self, user: UserId, name: &str) -> Result<bool, Self::Error> {
+        Ok(self.conn.query_row(sql::RENAME_USER, params![user.0, name], |_| Ok(())).optional()?.is_some())
+    }
+
     async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>, Self::Error> {
         let mut stmt = self.conn.prepare(sql::FEATURE_REQUESTS)?;
         let rows = stmt.query_map(params![user.map(|u| u.0), new_only], feature_request_row)?;

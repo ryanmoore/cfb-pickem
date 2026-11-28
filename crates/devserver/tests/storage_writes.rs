@@ -125,3 +125,16 @@ fn feature_requests_stop_at_the_limit_and_keep_the_first_ingest_time() {
     assert_eq!(list(None, true).len(), 2);
     assert_eq!(list(Some(UserId(2)), false).len(), 1);
 }
+
+#[test]
+fn names_stay_unique_ignoring_case_and_spaces_and_a_player_may_recase_their_own() {
+    let storage = create(std::path::Path::new(":memory:")).unwrap();
+    storage.conn.execute_batch("INSERT INTO app_user (id, display_name, created_at) VALUES (1, 'Ann', 't'), (2, 'Bo', 't');").unwrap();
+    let rename = |user: i64, name: &str| pollster::block_on(storage.rename_user(UserId(user), name)).unwrap();
+    assert!(!rename(2, "ann"));
+    assert!(!rename(2, " ANN "));
+    assert!(rename(1, "ANN"));
+    assert!(rename(2, "Bo Peep"));
+    let names: Vec<String> = pollster::block_on(storage.users()).unwrap().into_iter().map(|u| u.display_name).collect();
+    assert_eq!(names, ["ANN", "Bo Peep"]);
+}

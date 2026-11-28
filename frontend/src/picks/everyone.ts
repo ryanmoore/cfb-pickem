@@ -4,7 +4,7 @@ import { dayKey } from "./kickoff";
 export type Players = PicksResponse["players"];
 export type Status = "won" | "lost" | "open";
 /** One player's stake: confidence points on a game, or a rank on a playoff team. */
-export type Row = { name: string; me: boolean; points: number | null; status: Status };
+export type Row = { id: number; name: string; me: boolean; points: number | null; status: Status };
 /** One team of a game with the players who picked it. */
 export type Side = { slot: ApiSlot; status: Status; rows: Row[]; total: number };
 
@@ -27,7 +27,7 @@ export function gameSides(game: ApiGame, players: Players): Side[] {
     const rows = players
       .flatMap((p) => {
         const pick = p.picks.find((k) => k.game_id === game.id && k.slot_id === slot.id);
-        return pick ? [{ name: p.display_name, me: p.is_me, points: pick.confidence, status }] : [];
+        return pick ? [{ id: p.id, name: p.display_name, me: p.is_me, points: pick.confidence, status }] : [];
       })
       .sort(byPoints);
     return { slot, status, rows, total: rows.reduce((n, r) => n + (r.points ?? 0), 0) };
@@ -38,7 +38,7 @@ export function gameSides(game: ApiGame, players: Players): Side[] {
 export function teamRows(team: ApiTeam, players: Players): Row[] {
   return players.flatMap((p) => {
     const r = p.playoff.find((k) => k.team_season_id === team.team_season_id);
-    return r ? [{ name: p.display_name, me: p.is_me, points: r.rank, status: (team.eliminated ? "lost" : "open") as Status }] : [];
+    return r ? [{ id: p.id, name: p.display_name, me: p.is_me, points: r.rank, status: (team.eliminated ? "lost" : "open") as Status }] : [];
   });
 }
 
@@ -53,17 +53,17 @@ export function byDay(games: ApiGame[]): { key: string; games: ApiGame[] }[] {
 }
 
 /** Players by playoff points, highest first; players on equal points share a place. */
-export function playoffBoard(standings: Standing[]): { name: string; points: number; place: number }[] {
+export function playoffBoard(standings: Standing[]): { id: number; name: string; points: number; place: number }[] {
   return standings
-    .map((s) => ({ name: s.display_name, points: s.playoff }))
+    .map((s) => ({ id: s.id, name: s.display_name, points: s.playoff }))
     .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
     .map((r, _, all) => ({ ...r, place: 1 + all.filter((o) => o.points > r.points).length }));
 }
 
 /** The viewer's standing with the players directly above and below; a tie shares its rank. Null when they have no row. */
-export function placeBlock(standings: Standing[], name: string): { me: Standing; above?: Standing; below?: Standing } | null {
+export function placeBlock(standings: Standing[], id: number): { me: Standing; above?: Standing; below?: Standing } | null {
   const sorted = [...standings].sort((a, b) => a.rank - b.rank || a.display_name.localeCompare(b.display_name));
-  const i = sorted.findIndex((s) => s.display_name === name);
+  const i = sorted.findIndex((s) => s.id === id);
   return i < 0 ? null : { me: sorted[i], above: sorted[i - 1], below: sorted[i + 1] };
 }
 

@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::model::UserId;
+
 /// One player's finish: competition rank (1, 1, 3) and final points.
 pub struct Place<'a> {
+    pub id: UserId,
     pub name: &'a str,
     pub rank: u32,
     pub total: f64,
@@ -37,6 +40,7 @@ struct SeasonLine<'a> {
 
 #[derive(Serialize)]
 struct Medals<'a> {
+    id: UserId,
     name: &'a str,
     gold: u32,
     silver: u32,
@@ -45,6 +49,7 @@ struct Medals<'a> {
 
 #[derive(Serialize)]
 struct Coal<'a> {
+    id: UserId,
     name: &'a str,
     /// Last-place finishes.
     coal: u32,
@@ -68,6 +73,7 @@ struct YearResult {
 
 #[derive(Serialize)]
 struct PlayerSeasons<'a> {
+    id: UserId,
     name: &'a str,
     /// Oldest first.
     results: Vec<YearResult>,
@@ -82,7 +88,8 @@ pub struct History<'a> {
 }
 
 #[derive(Default)]
-struct Tally {
+struct Tally<'a> {
+    name: &'a str,
     medals: [u32; 3],
     coal: u32,
     seasons: u32,
@@ -92,13 +99,13 @@ struct Tally {
 
 /// Newest season first in `seasons`; `finishes` may come in any order.
 pub fn history<'a>(finishes: &[Finish<'a>]) -> History<'a> {
-    let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
+    let mut tallies: BTreeMap<UserId, Tally> = BTreeMap::new();
     let mut seasons: Vec<SeasonLine> = Vec::new();
     for f in finishes {
         let worst = f.places.last().map_or(0, |p| p.rank);
         let named = |rank: u32| f.places.iter().filter(|p| p.rank == rank).map(|p| p.name).collect::<Vec<_>>();
         for p in &f.places {
-            let t = tallies.entry(p.name).or_default();
+            let t = tallies.entry(p.id).or_insert_with(|| Tally { name: p.name, ..Tally::default() });
             t.seasons += 1;
             t.rank_sum += p.rank;
             t.results.push(YearResult { year: f.year, rank: p.rank, field: f.places.len(), points: p.total, winner: f.places[0].total });
@@ -121,27 +128,29 @@ pub fn history<'a>(finishes: &[Finish<'a>]) -> History<'a> {
     }
     seasons.sort_by_key(|s| std::cmp::Reverse(s.year));
 
-    let players = tallies
+    let mut players: Vec<PlayerSeasons> = tallies
         .iter_mut()
-        .map(|(&name, t)| {
+        .map(|(&id, t)| {
             let mut results = std::mem::take(&mut t.results);
             results.sort_by_key(|r| r.year);
-            PlayerSeasons { name, results }
+            PlayerSeasons { id, name: t.name, results }
         })
         .collect();
+    players.sort_by(|a, b| a.name.cmp(b.name));
 
     let mut medals: Vec<Medals> = tallies
         .iter()
         .filter(|(_, t)| t.medals.iter().any(|&m| m > 0))
-        .map(|(&name, t)| Medals { name, gold: t.medals[0], silver: t.medals[1], bronze: t.medals[2] })
+        .map(|(&id, t)| Medals { id, name: t.name, gold: t.medals[0], silver: t.medals[1], bronze: t.medals[2] })
         .collect();
     medals.sort_by(|a, b| (b.gold, b.silver, b.bronze).cmp(&(a.gold, a.silver, a.bronze)).then(a.name.cmp(b.name)));
 
     let mut coal_club: Vec<Coal> = tallies
         .iter()
         .filter(|(_, t)| t.coal > 0 || t.medals[1] > 0)
-        .map(|(&name, t)| Coal {
-            name,
+        .map(|(&id, t)| Coal {
+            id,
+            name: t.name,
             coal: t.coal,
             so_close: t.medals[1],
             seasons: t.seasons,
@@ -164,7 +173,7 @@ mod tests {
         let places = crate::scoring::rank_ties(&points)
             .into_iter()
             .zip(totals)
-            .map(|(rank, &(name, total))| Place { name, rank, total })
+            .map(|(rank, &(name, total))| Place { id: UserId("ABCDEFGH".find(&name[..1]).unwrap() as i64), name, rank, total })
             .collect();
         Finish { year, places }
     }
@@ -189,21 +198,28 @@ mod tests {
         assert_eq!(
             h["medals"],
             json!([
-                {"name": "Ann", "gold": 2, "silver": 0, "bronze": 0},
-                {"name": "Cy", "gold": 1, "silver": 1, "bronze": 1},
-                {"name": "Bo", "gold": 1, "silver": 1, "bronze": 0},
-                {"name": "Di", "gold": 1, "silver": 0, "bronze": 0},
+                {"id": 0, "name": "Ann", "gold": 2, "silver": 0, "bronze": 0},
+                {"id": 2, "name": "Cy", "gold": 1, "silver": 1, "bronze": 1},
+                {"id": 1, "name": "Bo", "gold": 1, "silver": 1, "bronze": 0},
+                {"id": 3, "name": "Di", "gold": 1, "silver": 0, "bronze": 0},
             ])
         );
         // Di was last once, Cy last once; only the 2020 and 2021 fields had a last place.
         let coal: Vec<_> = h["coal_club"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap(), c["coal"].as_u64().unwrap(), c["so_close"].as_u64().unwrap())).collect();
         assert_eq!(coal, [("Cy", 1, 1), ("Di", 1, 0), ("Bo", 0, 1)]);
         // Players come alphabetically, each season oldest first, with the champion's total alongside.
-        assert_eq!(h["players"][1], json!({"name": "Bo", "results": [
+        assert_eq!(h["players"][1], json!({"id": 1, "name": "Bo", "results": [
             {"year": 2020, "rank": 2, "field": 4, "points": 8.0, "winner": 10.0},
             {"year": 2021, "rank": 1, "field": 3, "points": 9.0, "winner": 9.0},
         ]}));
         let di = &h["coal_club"][1];
         assert_eq!((di["seasons"].as_u64(), di["avg_rank"].as_f64()), (Some(2), Some((4.0 + 1.0) / 2.0)));
+    }
+
+    #[test]
+    fn players_with_the_same_name_are_tallied_apart() {
+        let place = |id, rank| Place { id: UserId(id), name: "Sam", rank, total: 1.0 };
+        let h = serde_json::to_value(history(&[Finish { year: 2020, places: vec![place(1, 1), place(2, 2)] }])).unwrap();
+        assert_eq!(h["medals"], json!([{"id": 1, "name": "Sam", "gold": 1, "silver": 0, "bronze": 0}, {"id": 2, "name": "Sam", "gold": 0, "silver": 1, "bronze": 0}]));
     }
 }

@@ -23,7 +23,7 @@ function StandingsList({ year }: { year: number }) {
   const rows = sort === "reach"
     ? [...standings].sort((a, b) => b.max_possible - a.max_possible || b.total - a.total)
     : standings;
-  const mine = me?.signed_in && me.known ? me.display_name : null;
+  const mine = me?.signed_in && me.known ? me.id : null;
   const hasPlayoff = standings.some((s) => s.playoff > 0 || s.remaining_playoff > 0);
   const showDetail = hasPlayoff && detail;
   const pct = (n: number) => `${(n / scale) * 100}%`;
@@ -80,10 +80,10 @@ function StandingsList({ year }: { year: number }) {
         </thead>
         <tbody>
           {rows.map((s) => {
-            const you = s.display_name === mine;
+            const you = s.id === mine;
             const coal = s.rank > 3 && s.rank === last;
             return (
-              <tr key={s.display_name} className={`r${s.rank}${coal ? " coal-row" : ""}${you ? " me-row" : ""}`}>
+              <tr key={s.id} className={`r${s.rank}${coal ? " coal-row" : ""}${you ? " me-row" : ""}`}>
                 <td><span className="rank" title={coal ? "Last place: a lump of coal" : undefined}>{s.rank}</span></td>
                 <td className="who">
                   {s.display_name}

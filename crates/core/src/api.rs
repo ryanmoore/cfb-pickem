@@ -84,6 +84,7 @@ struct SeasonSummary {
 #[derive(Serialize)]
 struct StandingRow<'a> {
     rank: u32,
+    id: UserId,
     display_name: &'a str,
     bowls: f64,
     playoff: f64,
@@ -99,7 +100,7 @@ struct StandingRow<'a> {
 enum Me<'a> {
     Anonymous { signed_in: bool },
     Unknown { signed_in: bool, known: bool },
-    Player { signed_in: bool, known: bool, display_name: &'a str, is_admin: bool },
+    Player { signed_in: bool, known: bool, id: UserId, display_name: &'a str, is_admin: bool },
 }
 
 #[derive(Serialize)]
@@ -166,6 +167,7 @@ struct BracketTeam<'a> {
 
 #[derive(Serialize)]
 struct PlayerPicks<'a> {
+    id: UserId,
     display_name: &'a str,
     is_me: bool,
     picks: Vec<PickView>,
@@ -255,6 +257,7 @@ pub async fn route<S: Storage>(
     let (identity, key) = (req.identity, email_key);
     match (req.method, segments.as_slice()) {
         ("GET", ["api", "me"]) => me(storage, identity, key).await,
+        ("PUT", ["api", "me"]) => rename_me(storage, req, key).await,
         ("GET", ["api", "seasons"]) => seasons(storage, identity, key, now).await,
         ("GET", ["api", "history"]) => history_reply(storage, now).await,
         ("GET", ["api", "seasons", year, "standings"]) => standings_reply(storage, year, identity, key, now).await,
@@ -399,7 +402,7 @@ fn ranked_standings<'a>(season: &Season, data: &Archive, users: &'a [User]) -> V
     let n = runs.len().max(1) as u32;
     let bowl_standings = standings(&bowls, picks, results);
     // Per player: bowl points, bowl points left, playoff units, playoff units left.
-    let mut rows: Vec<(&str, [u32; 4])> = users
+    let mut rows: Vec<(UserId, &str, [u32; 4])> = users
         .iter()
         .filter_map(|u| {
             let bowl = bowl_standings.iter().find(|s| s.user_id == u.id);
@@ -409,26 +412,27 @@ fn ranked_standings<'a>(season: &Season, data: &Archive, users: &'a [User]) -> V
             }
             let (units, units_left) = playoff_units(&mine, &runs);
             let (scored, left) = bowl.map_or((0, 0), |s| (s.scored, s.remaining));
-            Some((u.display_name.as_str(), [scored, left, units, units_left]))
+            Some((u.id, u.display_name.as_str(), [scored, left, units, units_left]))
         })
         .collect();
     let totals = |[scored, left, units, units_left]: [u32; 4]| {
         let total = scored * n + units;
         (total, total + left * n + units_left)
     };
-    rows.sort_by(|(an, a), (bn, b)| {
+    rows.sort_by(|(_, an, a), (_, bn, b)| {
         let ((at, am), (bt, bm)) = (totals(*a), totals(*b));
         bt.cmp(&at).then(bm.cmp(&am)).then(an.cmp(bn))
     });
-    let ties: Vec<_> = rows.iter().map(|(_, r)| totals(*r)).collect();
+    let ties: Vec<_> = rows.iter().map(|(_, _, r)| totals(*r)).collect();
     rank_ties(&ties)
         .into_iter()
         .zip(&rows)
-        .map(|(rank, (name, r))| {
+        .map(|(rank, (id, name, r))| {
             let (total, max) = totals(*r);
             let of = |units: u32| f64::from(units) / f64::from(n);
             StandingRow {
                 rank,
+                id: *id,
                 display_name: name,
                 bowls: f64::from(r[0]),
                 playoff: of(r[2]),
@@ -488,7 +492,7 @@ async fn history_reply<S: Storage>(storage: &S, now: DateTime<Utc>) -> Result<Re
         .iter()
         .map(|(year, rows)| Finish {
             year: *year,
-            places: rows.iter().map(|r| Place { name: r.display_name, rank: r.rank, total: r.total }).collect(),
+            places: rows.iter().map(|r| Place { id: r.id, name: r.display_name, rank: r.rank, total: r.total }).collect(),
         })
         .collect();
     Ok(Reply::json(200, &history::history(&finishes)))
@@ -519,6 +523,7 @@ async fn me<S: Storage>(
             (Identity::Email(_), Some(u)) => Me::Player {
                 signed_in: true,
                 known: true,
+                id: u.id,
                 display_name: &u.display_name,
                 is_admin: u.is_admin,
             },
@@ -653,7 +658,7 @@ async fn picks<S: Storage>(
         let picks = pick_views(&all, user.id);
         let playoff = rank_views(&all_ranks, user.id);
         if !picks.is_empty() || !playoff.is_empty() {
-            players.push(PlayerPicks { display_name: &user.display_name, is_me, picks, playoff });
+            players.push(PlayerPicks { id: user.id, display_name: &user.display_name, is_me, picks, playoff });
         }
     }
     players.sort_by(|a, b| a.display_name.cmp(b.display_name));
@@ -712,7 +717,7 @@ async fn progress<S: Storage>(
         .filter(|u| u.email_hash.is_some() || picks.iter().any(|p| p.user_id == u.id))
         .map(|u| {
             let picked = picks.iter().filter(|p| p.user_id == u.id && p.slot_id.is_some()).count();
-            let mut row = serde_json::json!({ "display_name": u.display_name, "picked": picked, "total": total });
+            let mut row = serde_json::json!({ "id": u.id, "display_name": u.display_name, "picked": picked, "total": total });
             if ranked {
                 let mine: Vec<PlayoffRank> = ranks.iter().filter(|r| r.user_id == u.id).copied().collect();
                 let status = statuses.iter().find(|s| s.user_id == u.id);
@@ -954,6 +959,36 @@ async fn delete_draft<S: Storage>(
     Ok(Reply::json(200, &serde_json::json!({ "deleted": season.year })))
 }
 
+const MAX_NAME_CHARS: usize = 30;
+
+#[derive(Deserialize)]
+struct NameBody {
+    display_name: String,
+}
+
+/// Change the caller's own name; the unique index on names decides whether it is taken.
+async fn rename_me<S: Storage>(storage: &S, req: &Request<'_>, email_key: &[u8]) -> Result<Reply, S::Error> {
+    let user = match require_user(storage, req.identity, email_key).await? {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
+    let Ok(NameBody { display_name }) = serde_json::from_slice(req.body) else {
+        return Ok(Reply::error(400, "body must be {\"display_name\": text}"));
+    };
+    if display_name.chars().any(char::is_control) {
+        return Ok(Reply::error(422, "Names can't contain control characters."));
+    }
+    let name = display_name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        return Ok(Reply::error(422, &format!("Use 1 to {MAX_NAME_CHARS} characters.")));
+    }
+    Ok(if storage.rename_user(user.id, &name).await? {
+        Reply::json(200, &serde_json::json!({ "display_name": name }))
+    } else {
+        Reply::error(409, "That name is taken.")
+    })
+}
+
 const MAX_REQUEST_CHARS: u32 = 2000;
 const REQUESTS_PER_PLAYER: u32 = 100;
 
@@ -1042,7 +1077,7 @@ mod tests {
     /// Two seasons over the same two games: 2023 is open, 2022 is locked.
     /// Game 1 is slots 10/11, game 2 is slots 20/21.
     struct Fake {
-        users: Vec<User>,
+        users: RefCell<Vec<User>>,
         picks: RefCell<Vec<Pick>>,
         ranks: RefCell<Vec<PlayoffRank>>,
         status: RefCell<Vec<PlayoffStatus>>,
@@ -1144,7 +1179,7 @@ mod tests {
 
     fn fake(users: Vec<User>, picks: Vec<Pick>, results: Vec<GameResult>) -> Fake {
         Fake {
-            users,
+            users: RefCell::new(users),
             picks: RefCell::new(picks),
             ranks: RefCell::new(vec![]),
             results: RefCell::new(results),
@@ -1244,10 +1279,10 @@ mod tests {
             })
         }
         async fn user_by_email_hash(&self, hash: &EmailHash) -> Result<Option<User>, ()> {
-            Ok(self.users.iter().find(|u| u.email_hash.as_ref() == Some(hash)).cloned())
+            Ok(self.users.borrow().iter().find(|u| u.email_hash.as_ref() == Some(hash)).cloned())
         }
         async fn users(&self) -> Result<Vec<User>, ()> {
-            Ok(self.users.clone())
+            Ok(self.users.borrow().clone())
         }
         async fn playoff_status_for_season(&self, _: SeasonId) -> Result<Vec<PlayoffStatus>, ()> {
             Ok(self.status.borrow().clone())
@@ -1286,6 +1321,15 @@ mod tests {
             self.generation.set(self.generation.get() + 1);
             Ok(Some(self.generation.get()))
         }
+        async fn rename_user(&self, user: UserId, name: &str) -> Result<bool, ()> {
+            let mut users = self.users.borrow_mut();
+            let same = |a: &str| a.trim().to_lowercase() == name.trim().to_lowercase();
+            if users.iter().any(|u| u.id != user && same(&u.display_name)) {
+                return Ok(false);
+            }
+            users.iter_mut().find(|u| u.id == user).unwrap().display_name = name.into();
+            Ok(true)
+        }
         async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>, ()> {
             let all = self.requests.borrow();
             let wanted = all.iter().filter(|(u, r)| user.is_none_or(|w| w == *u) && !(new_only && r.ingested_at.is_some()));
@@ -1297,7 +1341,7 @@ mod tests {
                 return Ok(None);
             }
             let id = all.len() as i64 + 1;
-            let display_name = self.users.iter().find(|u| u.id == user).unwrap().display_name.clone();
+            let display_name = self.users.borrow().iter().find(|u| u.id == user).unwrap().display_name.clone();
             all.push((user, FeatureRequest { id, display_name, body: body.into(), created_at: at.to_rfc3339(), ingested_at: None }));
             Ok(Some(id))
         }
@@ -1421,7 +1465,7 @@ mod tests {
         for (identity, expected) in [
             (None, r#"{"signed_in":false}"#),
             (Some("stranger@example.com"), r#"{"signed_in":true,"known":false}"#),
-            (Some(" ANN@example.com"), r#"{"signed_in":true,"known":true,"display_name":"Ann","is_admin":true}"#),
+            (Some(" ANN@example.com"), r#"{"signed_in":true,"known":true,"id":1,"display_name":"Ann","is_admin":true}"#),
         ] {
             assert_eq!(get(&fake, "/api/me", identity), (200, serde_json::from_str(expected).unwrap()));
         }
@@ -1553,8 +1597,8 @@ mod tests {
         assert_eq!(
             body["players"],
             serde_json::json!([
-                {"display_name": "Ann", "picked": 0, "total": 2},
-                {"display_name": "Bo", "picked": 1, "total": 2},
+                {"id": 1, "display_name": "Ann", "picked": 0, "total": 2},
+                {"id": 2, "display_name": "Bo", "picked": 1, "total": 2},
             ])
         );
 
@@ -1793,6 +1837,35 @@ mod tests {
     }
 
     const BOT: Identity = Identity::Automation;
+
+    #[test]
+    fn a_player_renames_themself_and_the_new_name_is_everywhere() {
+        let fake = pool();
+        let rename = |who, name: &str| send(&fake, "PUT", "/api/me", who, &serde_json::json!({ "display_name": name }).to_string());
+        assert_eq!(rename(Identity::Email(BO), "  Bo   Peep "), (200, serde_json::json!({"display_name": "Bo Peep"})));
+        let progress = get(&fake, "/api/seasons/2023/progress", None).1;
+        assert_eq!(progress["players"][0]["display_name"], "Ann");
+        assert_eq!(progress["players"][1]["display_name"], "Bo Peep");
+        // Only their own capitalisation: allowed; someone else's name in any case: taken.
+        assert_eq!(rename(Identity::Email(BO), "bo PEEP").0, 200);
+        assert_eq!(rename(Identity::Email(BO), "ann"), (409, serde_json::json!({"error": "That name is taken."})));
+        assert_eq!(get(&fake, "/api/me", Identity::Email(BO)).1["display_name"], "bo PEEP");
+    }
+
+    #[test]
+    fn renames_are_validated_and_for_known_players_only() {
+        let fake = pool();
+        let rename = |who, name: &str| send(&fake, "PUT", "/api/me", who, &serde_json::json!({ "display_name": name }).to_string()).0;
+        for name in ["", &"x".repeat(31), "Bo\u{7}"] {
+            assert_eq!(rename(Identity::Email(BO), name), 422, "{name:?}");
+        }
+        assert_eq!(rename(Identity::Email(BO), &"x".repeat(30)), 200);
+        assert_eq!(send(&fake, "PUT", "/api/me", Identity::Email(BO), "{}").0, 400);
+        for (who, status) in [(Identity::Anonymous, 401), (Identity::Email("stranger@example.com"), 403), (BOT, 403)] {
+            assert_eq!(rename(who, "Zed"), status);
+        }
+        assert_eq!(fake.users.borrow().iter().map(|u| u.display_name.clone()).collect::<Vec<_>>(), ["Ann".to_string(), "x".repeat(30)]);
+    }
 
     #[test]
     fn requests_are_for_known_players_only() {

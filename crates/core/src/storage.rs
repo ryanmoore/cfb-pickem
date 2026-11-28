@@ -95,6 +95,10 @@ pub trait Storage {
     /// Delete a draft season with everything in it; a published season is left alone.
     async fn delete_draft(&self, year: u16) -> Result<(), Self::Error>;
 
+    /// Set a player's display name; `false` when another player's name already
+    /// matches it, ignoring case and surrounding spaces.
+    async fn rename_user(&self, user: UserId, name: &str) -> Result<bool, Self::Error>;
+
     /// Feature requests newest first: one player's (`user`) or everyone's,
     /// and with `new_only` just those not yet ingested.
     async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>, Self::Error>;

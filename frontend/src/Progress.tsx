@@ -87,7 +87,7 @@ function PickProgress({ year }: { year: number }) {
         <>
           <h3 className="groupt">Still driving <span className="pill">{driving.length} {driving.length === 1 ? "player" : "players"}</span></h3>
           <ul className="drives">
-            {driving.map((p) => <Drive key={p.display_name} p={p} />)}
+            {driving.map((p) => <Drive key={p.id} p={p} />)}
           </ul>
         </>
       )}
@@ -95,7 +95,7 @@ function PickProgress({ year }: { year: number }) {
         <>
           <h3 className="groupt">In the end zone <span className="pill">{done.length} of {data.length}</span></h3>
           <ul className="allin">
-            {done.map((p) => <li key={p.display_name}>{p.display_name}</li>)}
+            {done.map((p) => <li key={p.id}>{p.display_name}</li>)}
           </ul>
         </>
       )}

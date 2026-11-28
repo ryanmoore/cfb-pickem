@@ -379,6 +379,11 @@ impl Storage for D1Storage {
         self.0.prepare(sql::DELETE_DRAFT).bind(&[year.into()])?.run().await.map(drop)
     }
 
+    async fn rename_user(&self, user: UserId, name: &str) -> Result<bool> {
+        let rows: Vec<IdRow> = self.query(sql::RENAME_USER, &[num(user.0), name.into()]).await?;
+        Ok(!rows.is_empty())
+    }
+
     async fn feature_requests(&self, user: Option<UserId>, new_only: bool) -> Result<Vec<FeatureRequest>> {
         self.query(sql::FEATURE_REQUESTS, &[user.map_or(JsValue::NULL, |u| num(u.0)), num(new_only.into())]).await
     }

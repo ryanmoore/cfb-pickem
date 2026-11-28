@@ -100,11 +100,10 @@ function Stats({ results }: { results: Result[] }) {
 /** Defaults to the signed-in player, else the medal-table leader. */
 export function YourSeasons({ data }: { data: History }) {
   const { data: me, isPending } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
-  const [choice, setChoice] = useState<string | null>(null);
-  const names = data.players.map((p) => p.name);
-  const mine = me?.signed_in && me.known ? me.display_name : null;
-  const name = [choice, mine, data.medals[0]?.name].find((n) => n && names.includes(n)) ?? names[0];
-  const player = data.players.find((p) => p.name === name)!;
+  const [choice, setChoice] = useState<number | null>(null);
+  const mine = me?.signed_in && me.known ? me.id : null;
+  const id = [choice, mine, data.medals[0]?.id].find((n) => data.players.some((p) => p.id === n)) ?? data.players[0].id;
+  const player = data.players.find((p) => p.id === id)!;
   const years = data.seasons.map((s) => s.year).reverse();
   return (
     <section className="panel yc-panel">
@@ -116,13 +115,13 @@ export function YourSeasons({ data }: { data: History }) {
         <>
           <label className="season yc-pick">
             <span className="sr-only">Player</span>
-            <select value={name} onChange={(e) => setChoice(e.target.value)}>
-              {names.map((n) => (
-                <option key={n}>{n}</option>
+            <select value={id} onChange={(e) => setChoice(Number(e.target.value))}>
+              {data.players.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
           </label>
-          <Chart key={name} years={years} results={player.results} />
+          <Chart key={id} years={years} results={player.results} />
           <Stats results={player.results} />
         </>
       )}

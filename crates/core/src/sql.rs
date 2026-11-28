@@ -58,6 +58,10 @@ pub const USER_BY_EMAIL_HASH: &str =
 
 pub const USERS: &str = "SELECT id, email_hash, display_name, is_admin FROM app_user ORDER BY id";
 
+/// Parameters: user, name. Changes nothing, returning no row, when another
+/// player's name matches it by the unique index.
+pub const RENAME_USER: &str = "UPDATE OR IGNORE app_user SET display_name = ?2 WHERE id = ?1 RETURNING id";
+
 /// Parameters: user (or null for everyone's), 1 to leave out ingested ones.
 pub const FEATURE_REQUESTS: &str = "SELECT r.id, u.display_name, r.body, r.created_at, r.ingested_at
      FROM feature_request r JOIN app_user u ON u.id = r.user_id
@@ -231,6 +235,7 @@ pub const ALL: &[&str] = &[
     PICKS_FOR_SEASON,
     USER_BY_EMAIL_HASH,
     USERS,
+    RENAME_USER,
     FEATURE_REQUESTS,
     ADD_FEATURE_REQUEST,
     INGEST_FEATURE_REQUEST,

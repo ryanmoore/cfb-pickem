@@ -11,8 +11,8 @@ import "./calendar.css";
 
 /** Players in standings order (leader first); anyone not ranked follows by name. */
 function inStandingsOrder(players: Players, standings: Standing[]): Players {
-  const rank = new Map(standings.map((s) => [s.display_name, s.rank]));
-  return [...players].sort((a, b) => (rank.get(a.display_name) ?? 1e9) - (rank.get(b.display_name) ?? 1e9) || a.display_name.localeCompare(b.display_name));
+  const rank = new Map(standings.map((s) => [s.id, s.rank]));
+  return [...players].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || a.display_name.localeCompare(b.display_name));
 }
 
 const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).join("").slice(0, 3);
@@ -57,12 +57,12 @@ function GameRow({ game, games, players, max, now }: { game: ApiGame; games: Api
           {players.map((p) => {
             const pick = p.picks.find((k) => k.game_id === game.id && k.slot_id !== null);
             const side = sides.findIndex((s) => s.slot.id === pick?.slot_id);
-            if (!pick || side < 0) return <span key={p.display_name} className="cell none" title={p.display_name}><small>{initials(p.display_name)}</small>–</span>;
+            if (!pick || side < 0) return <span key={p.id} className="cell none" title={p.display_name}><small>{initials(p.display_name)}</small>–</span>;
             const status = sides[side].status;
             const key = status === "lost" ? { className: "" } : sideKey(sides[side].slot.team, !!side);
             return (
               <span
-                key={p.display_name}
+                key={p.id}
                 className={`cell ${side ? "b" : "a"} ${status}${p.is_me ? " mine" : ""} ${key.className}`}
                 style={key.style}
                 title={`${p.display_name}: ${slotName(sides[side].slot, games)}, ${pick.confidence}`}
@@ -118,7 +118,7 @@ export function CalendarView({ year }: { year: number }) {
       </nav>
       <div className="phead" aria-hidden>
         <span>Columns in standings order</span>
-        {players.map((p) => <span key={p.display_name} className={p.is_me ? "mine" : undefined}>{p.display_name}</span>)}
+        {players.map((p) => <span key={p.id} className={p.is_me ? "mine" : undefined}>{p.display_name}</span>)}
       </div>
       {days.map(({ key, games: gs }) => (
         <section key={key} className="day" id={`d-${key}`}>

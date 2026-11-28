@@ -5,6 +5,7 @@ import { Admin } from "./Admin";
 import { History } from "./History";
 import { MyPicks } from "./picks/MyPicks";
 import { PicksPage } from "./Progress";
+import { Rename } from "./Rename";
 import { Suggest } from "./Suggest";
 import { SignIn } from "./SignIn";
 import { Standings } from "./Standings";
@@ -39,6 +40,7 @@ function PlayerMenu({ text, label }: { text: string; label: string }) {
       </button>
       {open && (
         <nav id="me-links" className="me-links" aria-label="Account">
+          <a href="/name" onClick={() => setOpen(false)}>✏️ Change name</a>
           <a href="/suggest" onClick={() => setOpen(false)}>💡 Suggest a feature</a>
         </nav>
       )}
@@ -103,9 +105,11 @@ export function App() {
       ? { path, seasonal: false, view: <SignIn /> }
       : path === "/suggest"
         ? { path, seasonal: false, view: <Suggest /> }
-        : path === "/admin"
-          ? { path, seasonal: false, view: <Admin /> }
-          : PAGES[0]);
+        : path === "/name"
+          ? { path, seasonal: false, view: <Rename /> }
+          : path === "/admin"
+            ? { path, seasonal: false, view: <Admin /> }
+            : PAGES[0]);
   return (
     <SeasonProvider>
       <header className="app-hd">
