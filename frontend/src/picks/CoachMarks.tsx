@@ -26,7 +26,7 @@ export function CoachMarks({ onClose, texts = DEFAULT_TEXTS, anchor = ".chip", r
   const [m, setM] = useState<{ row: DOMRect; chip: Pt; title: Pt; w: number }>();
   useLayoutEffect(() => {
     const row = document.querySelector<HTMLElement>(rowSelector);
-    if (!row) return;
+    if (!row) return onClose();
     row.scrollIntoView({ block: "center" });
     const measure = () => {
       const r = row.getBoundingClientRect();

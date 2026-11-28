@@ -147,7 +147,7 @@ export function PickEntry({ year, name, games, field, teams, server, version }: 
       )}
       {coach && spot === undefined && !playoffSpot && !frozen &&
         (tab === "playoff" ? (
-          <CoachMarks key="playoff" onClose={closeCoach} texts={PLAYOFF_COACH} anchor=".badge" row=".picks .row.team.tap" />
+          <CoachMarks key="playoff" onClose={closeCoach} texts={PLAYOFF_COACH} anchor=".badge" row=".picks .row.team" />
         ) : (
           <CoachMarks key="bowls" onClose={closeCoach} />
         ))}

@@ -11,7 +11,7 @@ import "./playoff.css";
 /** The callouts for the first team's row: its badge, then its title. */
 export const PLAYOFF_COACH: [string, string] = [
   "The badge is the most wins this team can earn; the line under the name is its path.",
-  "Tap a team to move it up or down. The higher you rank it, the more each of its wins is worth.",
+  "Tap a team to move it up or down (after confirming, press Keep editing first). The higher you rank it, the more each of its wins is worth.",
 ];
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
