@@ -50,7 +50,7 @@ export function Deadline({ locksAt, more }: { locksAt: string; more?: boolean })
 const FIELD = 86;
 const MIN_BALL = 4;
 
-/** A player is in the end zone with every bowl picked and, where the playoff is ranked, that ranking confirmed. */
+/** A player is done with every bowl picked and, where the playoff is ranked, that ranking confirmed. */
 const finished = (p: Progress) => p.picked >= p.total && (p.playoff_state ?? "done") === "done";
 
 const PLAYOFF_NOTE = { untouched: "not started", started: "not confirmed", done: "confirmed ✓" } as const;
@@ -85,7 +85,7 @@ function PickProgress({ year }: { year: number }) {
     <>
       {driving.length > 0 && (
         <>
-          <h3 className="groupt">Still driving <span className="pill">{driving.length} {driving.length === 1 ? "player" : "players"}</span></h3>
+          <h3 className="groupt">Still picking <span className="pill">{driving.length} {driving.length === 1 ? "player" : "players"}</span></h3>
           <ul className="drives">
             {driving.map((p) => <Drive key={p.id} p={p} />)}
           </ul>
@@ -93,7 +93,7 @@ function PickProgress({ year }: { year: number }) {
       )}
       {done.length > 0 && (
         <>
-          <h3 className="groupt">In the end zone <span className="pill">{done.length} of {data.length}</span></h3>
+          <h3 className="groupt">Done picking <span className="pill">{done.length} of {data.length}</span></h3>
           <ul className="allin">
             {done.map((p) => <li key={p.id}>{p.display_name}</li>)}
           </ul>
