@@ -43,6 +43,8 @@ fn writes_bump_the_generation_and_failed_writes_change_nothing() {
     assert_eq!(replace(&[pick(1, 1, 1), pick(2, 2, 2)], "v1", Some("")).unwrap(), Some(2));
     let version = || pollster::block_on(storage.picks_version(UserId(1), SeasonId(1))).unwrap();
     assert_eq!(version().as_deref(), Some("v1"));
+    assert_eq!(pollster::block_on(storage.picks_for_player(UserId(1), SeasonId(1))).unwrap(), vec![pick(1, 1, 1), pick(2, 2, 2)]);
+    assert!(pollster::block_on(storage.picks_for_player(UserId(2), SeasonId(1))).unwrap().is_empty());
 
     // A stale or wrong base changes nothing: not the picks, version or generation.
     assert_eq!(replace(&[pick(1, 2, 2), pick(2, 1, 1)], "v2", Some("")).unwrap(), None);

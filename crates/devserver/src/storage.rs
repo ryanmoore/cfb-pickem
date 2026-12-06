@@ -153,6 +153,18 @@ impl Storage for SqliteStorage {
         rows.collect()
     }
 
+    async fn picks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<Pick>, Self::Error> {
+        let mut stmt = self.conn.prepare(sql::PICKS_FOR_PLAYER)?;
+        let picks = stmt.query_map([user.0, season.0], pick_row)?;
+        picks.collect()
+    }
+
+    async fn playoff_ranks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<PlayoffRank>, Self::Error> {
+        let mut stmt = self.conn.prepare(sql::PLAYOFF_RANKS_FOR_PLAYER)?;
+        let ranks = stmt.query_map([user.0, season.0], rank_row)?;
+        ranks.collect()
+    }
+
     async fn archive(&self) -> Result<Archive, Self::Error> {
         Ok(Archive {
             games: self.all(sql::ALL_GAMES, game_row)?,

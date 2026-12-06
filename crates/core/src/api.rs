@@ -621,10 +621,13 @@ async fn games<S: Storage>(
 }
 
 fn pick_views(all: &[Pick], user: UserId) -> Vec<PickView> {
-    all.iter()
+    let mut views: Vec<_> = all
+        .iter()
         .filter(|p| p.user_id == user)
         .map(|p| PickView { game_id: p.game_id, slot_id: p.slot_id, confidence: p.confidence })
-        .collect()
+        .collect();
+    views.sort_by_key(|v| v.game_id);
+    views
 }
 
 fn rank_views(all: &[PlayoffRank], user: UserId) -> Vec<RankView> {
@@ -646,8 +649,12 @@ async fn picks<S: Storage>(
     };
     let me = caller(storage, identity, email_key).await?.map(|u| u.id);
     let locked = now >= season.locks_at;
-    let all = storage.picks_for_season(season.id).await?;
-    let all_ranks = storage.playoff_ranks_for_season(season.id).await?;
+    // Before the lock only the caller's own rows are shown, so only they are read.
+    let (all, all_ranks) = match me {
+        _ if locked => (storage.picks_for_season(season.id).await?, storage.playoff_ranks_for_season(season.id).await?),
+        Some(user) => (storage.picks_for_player(user, season.id).await?, storage.playoff_ranks_for_player(user, season.id).await?),
+        None => (Vec::new(), Vec::new()),
+    };
     let users = storage.users().await?;
     let mut players: Vec<PlayerPicks> = Vec::new();
     for user in &users {
@@ -804,17 +811,15 @@ async fn put_picks<S: Storage>(
     let base = body.base_version.as_ref().map(|v| v.as_deref().unwrap_or(""));
     // Saves are debounced, so several quick moves arrive as one save: this
     // counts saves that changed the ranking, not individual moves.
-    let mine = |all: &[PlayoffRank]| -> BTreeSet<_> {
-        all.iter().filter(|r| r.user_id == user.id).map(|r| (r.team_season_id.0, r.rank)).collect()
-    };
-    let stored = mine(&storage.playoff_ranks_for_season(season.id).await?);
+    let mine = |all: &[PlayoffRank]| -> BTreeSet<_> { all.iter().map(|r| (r.team_season_id.0, r.rank)).collect() };
+    let stored = mine(&storage.playoff_ranks_for_player(user.id, season.id).await?);
     let changed = !stored.is_empty() && stored != mine(&ranks);
     let playoff = PlayoffSave { done: body.playoff_done && !teams.is_empty(), changed };
     match storage.replace_picks(user.id, season.id, &picks, &ranks, playoff, &version, base).await? {
         Some(generation) => Ok(Reply::json(200, &serde_json::json!({ "generation": generation, "version": version }))),
         None => {
-            let all = storage.picks_for_season(season.id).await?;
-            let all_ranks = storage.playoff_ranks_for_season(season.id).await?;
+            let all = storage.picks_for_player(user.id, season.id).await?;
+            let all_ranks = storage.playoff_ranks_for_player(user.id, season.id).await?;
             let version = storage.picks_version(user.id, season.id).await?;
             let playoff_done = playoff_done(storage, season.id, user.id).await?;
             Ok(Reply::json(
@@ -1267,6 +1272,12 @@ mod tests {
         }
         async fn picks_for_season(&self, _: SeasonId) -> Result<Vec<Pick>, ()> {
             Ok(self.picks.borrow().clone())
+        }
+        async fn picks_for_player(&self, user: UserId, _: SeasonId) -> Result<Vec<Pick>, ()> {
+            Ok(self.picks.borrow().iter().filter(|p| p.user_id == user).copied().collect())
+        }
+        async fn playoff_ranks_for_player(&self, user: UserId, _: SeasonId) -> Result<Vec<PlayoffRank>, ()> {
+            Ok(self.ranks.borrow().iter().filter(|r| r.user_id == user).copied().collect())
         }
         async fn archive(&self) -> Result<Archive, ()> {
             let id = SeasonId(1);

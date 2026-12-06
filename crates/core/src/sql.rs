@@ -53,6 +53,14 @@ pub const RESULTS_FOR_SEASON: &str = "SELECT r.game_id, r.winner_slot_id, r.sour
 pub const PICKS_FOR_SEASON: &str = "SELECT user_id, game_id, season_id, slot_id, confidence
      FROM pick WHERE season_id = ?1 ORDER BY user_id, game_id";
 
+/// Parameters: user, season.
+pub const PICKS_FOR_PLAYER: &str = "SELECT user_id, game_id, season_id, slot_id, confidence
+     FROM pick WHERE user_id = ?1 AND season_id = ?2";
+
+/// Parameters: user, season.
+pub const PLAYOFF_RANKS_FOR_PLAYER: &str = "SELECT user_id, team_season_id, rank
+     FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 ORDER BY rank DESC";
+
 pub const USER_BY_EMAIL_HASH: &str =
     "SELECT id, email_hash, display_name, is_admin FROM app_user WHERE email_hash = ?1";
 
@@ -258,6 +266,8 @@ pub const ALL: &[&str] = &[
     EVENTS,
     RESULTS_FOR_SEASON,
     PICKS_FOR_SEASON,
+    PICKS_FOR_PLAYER,
+    PLAYOFF_RANKS_FOR_PLAYER,
     USER_BY_EMAIL_HASH,
     USERS,
     RENAME_USER,

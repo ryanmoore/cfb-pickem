@@ -42,6 +42,13 @@ pub trait Storage {
     /// queries.
     async fn picks_for_season(&self, season: SeasonId) -> Result<Vec<Pick>, Self::Error>;
 
+    /// One player's picks for the season; while picks are private, the only
+    /// read that touches no one else's rows.
+    async fn picks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<Pick>, Self::Error>;
+
+    /// One player's playoff ranking for the season.
+    async fn playoff_ranks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<PlayoffRank>, Self::Error>;
+
     /// Everything scoring needs for every season, in a fixed number of
     /// queries: Workers cap the queries one request may make.
     async fn archive(&self) -> Result<Archive, Self::Error>;

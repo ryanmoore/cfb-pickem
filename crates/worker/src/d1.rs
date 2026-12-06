@@ -292,6 +292,14 @@ impl Storage for D1Storage {
         Ok(ranks(self.query(sql::PLAYOFF_RANKS_FOR_SEASON, &[num(season.0)]).await?))
     }
 
+    async fn picks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<Pick>> {
+        Ok(picks(self.query(sql::PICKS_FOR_PLAYER, &[num(user.0), num(season.0)]).await?))
+    }
+
+    async fn playoff_ranks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<PlayoffRank>> {
+        Ok(ranks(self.query(sql::PLAYOFF_RANKS_FOR_PLAYER, &[num(user.0), num(season.0)]).await?))
+    }
+
     async fn archive(&self) -> Result<Archive> {
         Ok(Archive {
             games: games(self.query(sql::ALL_GAMES, &[]).await?)?,
