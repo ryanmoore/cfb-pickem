@@ -105,19 +105,39 @@ pub const DELETE_RANKS: &str = "DELETE FROM playoff_rank WHERE user_id = ?1 AND 
          UNION ALL
          SELECT updated_at FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2)), ''))";
 
-/// Parameters: user, game, season, slot, confidence, new version. Inserts only
-/// while no row of another version is left, so a refused delete stops the
-/// inserts too.
-pub const INSERT_PICK: &str = "INSERT INTO pick (user_id, game_id, season_id, slot_id, confidence, updated_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6
-     WHERE NOT EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?3 AND updated_at <> ?6)
-       AND NOT EXISTS (SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?3 AND updated_at <> ?6)";
+/// True while no row of a player's season carries a version other than ?3. Two
+/// range seeks on the `updated_at` indexes stand in for `<>`, which would walk
+/// every row of the player's season; D1 bills rows scanned.
+macro_rules! no_other_version {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at < ?3)
+       AND NOT EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at > ?3)
+       AND NOT EXISTS (SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at < ?3)
+       AND NOT EXISTS (SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at > ?3)"
+    };
+}
 
-/// Parameters: user, season, team, rank, new version; guarded like [`INSERT_PICK`].
-pub const INSERT_RANK: &str = "INSERT INTO playoff_rank (user_id, season_id, team_season_id, rank, updated_at)
-     SELECT ?1, ?2, ?3, ?4, ?5
-     WHERE NOT EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at <> ?5)
-       AND NOT EXISTS (SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at <> ?5)";
+/// Parameters: user, season, new version, the picks as a JSON array of
+/// [`crate::model::Pick`]s. Inserts only while no row of another version is
+/// left, so a refused delete stops the inserts too.
+pub const INSERT_PICKS: &str = concat!(
+    "INSERT INTO pick (user_id, game_id, season_id, slot_id, confidence, updated_at)
+     SELECT ?1, json_extract(j.value, '$.game_id'), ?2, json_extract(j.value, '$.slot_id'),
+            json_extract(j.value, '$.confidence'), ?3
+     FROM json_each(?4) j
+     WHERE ",
+    no_other_version!()
+);
+
+/// Parameters: user, season, new version, the ranking as a JSON array of
+/// [`crate::model::PlayoffRank`]s; guarded like [`INSERT_PICKS`].
+pub const INSERT_RANKS: &str = concat!(
+    "INSERT INTO playoff_rank (user_id, season_id, team_season_id, rank, updated_at)
+     SELECT ?1, ?2, json_extract(j.value, '$.team_season_id'), json_extract(j.value, '$.rank'), ?3
+     FROM json_each(?4) j
+     WHERE ",
+    no_other_version!()
+);
 
 pub const PLAYOFF_STATUS_FOR_SEASON: &str =
     "SELECT user_id, playoff_done_at IS NOT NULL AS done, playoff_moves AS moves FROM player_season WHERE season_id = ?1 ORDER BY user_id";
@@ -159,8 +179,13 @@ pub enum Arg {
     Text(String),
 }
 
-fn json(v: &impl Serialize) -> Arg {
-    Arg::Text(serde_json::to_string(v).expect("documents serialise"))
+/// A value as the JSON text a statement's `json_each` expands.
+pub fn json(v: &impl Serialize) -> String {
+    serde_json::to_string(v).expect("documents serialise")
+}
+
+fn json_arg(v: &impl Serialize) -> Arg {
+    Arg::Text(json(v))
 }
 
 /// The statements that replace a year's draft season with `doc`, in order,
@@ -176,11 +201,11 @@ pub fn replace_draft(doc: &SeasonDoc, created_at: &str) -> Vec<(&'static str, Ve
             INSERT_DRAFT_SEASON,
             vec![year(), Arg::Text(doc.locks_at.clone().expect("validated")), Arg::Text(format.into()), Arg::Int(doc.practice.into()), Arg::Text(created_at.into())],
         ),
-        (INSERT_NEW_EVENTS, vec![json(&doc.new_bowls)]),
-        (INSERT_NEW_TEAMS, vec![json(&doc.new_teams)]),
-        (INSERT_DRAFT_TEAM_SEASONS, vec![year(), json(&doc.teams)]),
-        (INSERT_DRAFT_GAMES, vec![year(), json(&doc.games)]),
-        (INSERT_DRAFT_SLOTS, vec![year(), json(&doc.games)]),
+        (INSERT_NEW_EVENTS, vec![json_arg(&doc.new_bowls)]),
+        (INSERT_NEW_TEAMS, vec![json_arg(&doc.new_teams)]),
+        (INSERT_DRAFT_TEAM_SEASONS, vec![year(), json_arg(&doc.teams)]),
+        (INSERT_DRAFT_GAMES, vec![year(), json_arg(&doc.games)]),
+        (INSERT_DRAFT_SLOTS, vec![year(), json_arg(&doc.games)]),
     ]
 }
 
@@ -243,8 +268,8 @@ pub const ALL: &[&str] = &[
     PICKS_VERSION,
     DELETE_PICKS,
     DELETE_RANKS,
-    INSERT_PICK,
-    INSERT_RANK,
+    INSERT_PICKS,
+    INSERT_RANKS,
     PLAYOFF_STATUS_FOR_SEASON,
     SAVE_PLAYOFF_STATUS,
     BUMP_GENERATION_FOR_PICKS,

@@ -192,15 +192,8 @@ impl Storage for SqliteStorage {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(sql::DELETE_PICKS, params![user.0, season.0, base])?;
         tx.execute(sql::DELETE_RANKS, params![user.0, season.0, base])?;
-        for p in picks {
-            tx.execute(
-                sql::INSERT_PICK,
-                params![user.0, p.game_id.0, season.0, p.slot_id.map(|s| s.0), p.confidence, version],
-            )?;
-        }
-        for r in ranks {
-            tx.execute(sql::INSERT_RANK, params![user.0, season.0, r.team_season_id.0, r.rank, version])?;
-        }
+        tx.execute(sql::INSERT_PICKS, params![user.0, season.0, version, sql::json(&picks)])?;
+        tx.execute(sql::INSERT_RANKS, params![user.0, season.0, version, sql::json(&ranks)])?;
         tx.execute(sql::SAVE_PLAYOFF_STATUS, params![user.0, season.0, version, playoff.changed, playoff.done])?;
         let generation = tx
             .query_row(sql::BUMP_GENERATION_FOR_PICKS, params![season.0, user.0, version], |r| r.get(0))

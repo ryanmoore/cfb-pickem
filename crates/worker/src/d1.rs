@@ -335,20 +335,13 @@ impl Storage for D1Storage {
     ) -> Result<Option<u64>> {
         let base = base.map_or(JsValue::NULL, JsValue::from_str);
         let guard = [num(user.0), num(season.0), base];
+        let rows = |json: String| [num(user.0), num(season.0), version.into(), json.into()];
         let mut statements = vec![
             self.0.prepare(sql::DELETE_PICKS).bind(&guard)?,
             self.0.prepare(sql::DELETE_RANKS).bind(&guard)?,
+            self.0.prepare(sql::INSERT_PICKS).bind(&rows(sql::json(&picks)))?,
+            self.0.prepare(sql::INSERT_RANKS).bind(&rows(sql::json(&ranks)))?,
         ];
-        for p in picks {
-            let confidence = p.confidence.map_or(JsValue::NULL, |c| num(c.into()));
-            let slot = p.slot_id.map_or(JsValue::NULL, |s| num(s.0));
-            let args = [num(user.0), num(p.game_id.0), num(season.0), slot, confidence, version.into()];
-            statements.push(self.0.prepare(sql::INSERT_PICK).bind(&args)?);
-        }
-        for r in ranks {
-            let args = [num(user.0), num(season.0), num(r.team_season_id.0), num(r.rank.into()), version.into()];
-            statements.push(self.0.prepare(sql::INSERT_RANK).bind(&args)?);
-        }
         let status = [num(user.0), num(season.0), version.into(), num(playoff.changed.into()), num(playoff.done.into())];
         statements.push(self.0.prepare(sql::SAVE_PLAYOFF_STATUS).bind(&status)?);
         let bump = [num(season.0), num(user.0), version.into()];
