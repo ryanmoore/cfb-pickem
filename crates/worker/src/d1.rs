@@ -300,13 +300,14 @@ impl Storage for D1Storage {
         Ok(ranks(self.query(sql::PLAYOFF_RANKS_FOR_PLAYER, &[num(user.0), num(season.0)]).await?))
     }
 
-    async fn archive(&self) -> Result<Archive> {
+    async fn archive(&self, seasons: &[SeasonId]) -> Result<Archive> {
+        let ids = [sql::json(&seasons).into()];
         Ok(Archive {
-            games: games(self.query(sql::ALL_GAMES, &[]).await?)?,
-            slots: slots(self.query(sql::ALL_SLOTS, &[]).await?),
-            results: results(self.query(sql::ALL_RESULTS, &[]).await?),
-            picks: picks(self.query(sql::ALL_PICKS, &[]).await?),
-            ranks: ranks(self.query(sql::ALL_PLAYOFF_RANKS, &[]).await?),
+            games: games(self.query(sql::ARCHIVE_GAMES, &ids).await?)?,
+            slots: slots(self.query(sql::ARCHIVE_SLOTS, &ids).await?),
+            results: results(self.query(sql::ARCHIVE_RESULTS, &ids).await?),
+            picks: picks(self.query(sql::ARCHIVE_PICKS, &ids).await?),
+            ranks: ranks(self.query(sql::ARCHIVE_PLAYOFF_RANKS, &ids).await?),
         })
     }
 

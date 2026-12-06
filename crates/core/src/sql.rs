@@ -19,17 +19,25 @@ pub const SEASONS: &str = "SELECT id, year, locks_at, generation, playoff_format
 pub const SEASON_BY_YEAR: &str =
     "SELECT id, year, locks_at, generation, playoff_format, practice, draft FROM season WHERE year = ?1";
 
-/// The same rows as the `*_FOR_SEASON` statements, for every season at once,
-/// so reading the whole archive costs a fixed number of queries.
-pub const ALL_GAMES: &str = "SELECT id, season_id, event_id, display_name, kickoff_at, fixed_wager, playoff FROM game";
+/// The same rows as the `*_FOR_SEASON` statements, for the seasons named by
+/// the JSON array of ids in `?1` at once, so reading several seasons costs a
+/// fixed number of queries.
+pub const ARCHIVE_GAMES: &str = "SELECT id, season_id, event_id, display_name, kickoff_at, fixed_wager, playoff
+     FROM game WHERE season_id IN (SELECT value FROM json_each(?1))";
 
-pub const ALL_SLOTS: &str = "SELECT id, game_id, slot_index, team_season_id, feeder_game_id, seed FROM game_slot";
+pub const ARCHIVE_SLOTS: &str = "SELECT s.id, s.game_id, s.slot_index, s.team_season_id, s.feeder_game_id, s.seed
+     FROM game_slot s JOIN game g ON g.id = s.game_id
+     WHERE g.season_id IN (SELECT value FROM json_each(?1))";
 
-pub const ALL_RESULTS: &str = "SELECT game_id, winner_slot_id, source FROM game_result";
+pub const ARCHIVE_RESULTS: &str = "SELECT r.game_id, r.winner_slot_id, r.source
+     FROM game_result r JOIN game g ON g.id = r.game_id
+     WHERE g.season_id IN (SELECT value FROM json_each(?1))";
 
-pub const ALL_PICKS: &str = "SELECT user_id, game_id, season_id, slot_id, confidence FROM pick";
+pub const ARCHIVE_PICKS: &str = "SELECT user_id, game_id, season_id, slot_id, confidence
+     FROM pick WHERE season_id IN (SELECT value FROM json_each(?1))";
 
-pub const ALL_PLAYOFF_RANKS: &str = "SELECT user_id, team_season_id, rank FROM playoff_rank";
+pub const ARCHIVE_PLAYOFF_RANKS: &str = "SELECT user_id, team_season_id, rank
+     FROM playoff_rank WHERE season_id IN (SELECT value FROM json_each(?1))";
 
 pub const GAMES_FOR_SEASON: &str = "SELECT id, season_id, event_id, display_name, kickoff_at, fixed_wager, playoff
      FROM game WHERE season_id = ?1 ORDER BY id";
@@ -255,11 +263,11 @@ const INSERT_DRAFT_SLOTS: &str = "INSERT INTO game_slot (game_id, slot_index, te
 pub const ALL: &[&str] = &[
     SEASONS,
     SEASON_BY_YEAR,
-    ALL_GAMES,
-    ALL_SLOTS,
-    ALL_RESULTS,
-    ALL_PICKS,
-    ALL_PLAYOFF_RANKS,
+    ARCHIVE_GAMES,
+    ARCHIVE_SLOTS,
+    ARCHIVE_RESULTS,
+    ARCHIVE_PICKS,
+    ARCHIVE_PLAYOFF_RANKS,
     GAMES_FOR_SEASON,
     SLOTS_FOR_SEASON,
     TEAM_SEASONS_FOR_SEASON,

@@ -42,8 +42,8 @@ impl SqliteStorage {
         Ok(Self { conn })
     }
 
-    fn all<T>(&self, sql: &str, row: fn(&Row) -> rusqlite::Result<T>) -> rusqlite::Result<Vec<T>> {
-        self.conn.prepare(sql)?.query_map([], row)?.collect()
+    fn all<T>(&self, sql: &str, ids: &str, row: fn(&Row) -> rusqlite::Result<T>) -> rusqlite::Result<Vec<T>> {
+        self.conn.prepare(sql)?.query_map([ids], row)?.collect()
     }
 
     /// Set the digest of the account imported from `legacy_username`, so it
@@ -165,13 +165,14 @@ impl Storage for SqliteStorage {
         ranks.collect()
     }
 
-    async fn archive(&self) -> Result<Archive, Self::Error> {
+    async fn archive(&self, seasons: &[SeasonId]) -> Result<Archive, Self::Error> {
+        let ids = sql::json(&seasons);
         Ok(Archive {
-            games: self.all(sql::ALL_GAMES, game_row)?,
-            slots: self.all(sql::ALL_SLOTS, slot_row)?,
-            results: self.all(sql::ALL_RESULTS, result_row)?,
-            picks: self.all(sql::ALL_PICKS, pick_row)?,
-            ranks: self.all(sql::ALL_PLAYOFF_RANKS, rank_row)?,
+            games: self.all(sql::ARCHIVE_GAMES, &ids, game_row)?,
+            slots: self.all(sql::ARCHIVE_SLOTS, &ids, slot_row)?,
+            results: self.all(sql::ARCHIVE_RESULTS, &ids, result_row)?,
+            picks: self.all(sql::ARCHIVE_PICKS, &ids, pick_row)?,
+            ranks: self.all(sql::ARCHIVE_PLAYOFF_RANKS, &ids, rank_row)?,
         })
     }
 

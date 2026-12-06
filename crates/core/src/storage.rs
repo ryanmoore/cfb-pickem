@@ -9,7 +9,7 @@ use crate::model::{EmailHash, Event, FeatureRequest, Game, GameResult, GameSlot,
 use chrono::{DateTime, Utc};
 use crate::season_doc::SeasonDoc;
 
-/// Every season's games, results, picks and rankings, as the per-season reads
+/// Several seasons' games, results, picks and rankings, as the per-season reads
 /// below would return them.
 pub struct Archive {
     pub games: Vec<Game>,
@@ -49,9 +49,9 @@ pub trait Storage {
     /// One player's playoff ranking for the season.
     async fn playoff_ranks_for_player(&self, user: UserId, season: SeasonId) -> Result<Vec<PlayoffRank>, Self::Error>;
 
-    /// Everything scoring needs for every season, in a fixed number of
+    /// Everything scoring needs for the given seasons, in a fixed number of
     /// queries: Workers cap the queries one request may make.
-    async fn archive(&self) -> Result<Archive, Self::Error>;
+    async fn archive(&self, seasons: &[SeasonId]) -> Result<Archive, Self::Error>;
 
     /// Takes a digest rather than an address: the adapter hashes the verified
     /// address from the request before it reaches storage.

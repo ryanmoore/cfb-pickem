@@ -475,13 +475,14 @@ fn by_season(all: Archive) -> HashMap<SeasonId, Archive> {
 }
 
 /// Final standings of every locked, non-practice season whose games all have
-/// results, as all-time stats. Computed per request: it reads a fixed number
-/// of rows and costs a few milliseconds.
+/// results, as all-time stats. Computed per request, reading only those
+/// seasons' rows.
 async fn history_reply<S: Storage>(storage: &S, now: DateTime<Utc>) -> Result<Reply, S::Error> {
     let mut seasons = storage.seasons().await?;
     seasons.retain(|s| !s.practice && !s.draft && now >= s.locks_at);
     let users = storage.users().await?;
-    let mut data = by_season(storage.archive().await?);
+    let ids: Vec<_> = seasons.iter().map(|s| s.id).collect();
+    let mut data = by_season(storage.archive(&ids).await?);
     let standings: Vec<_> = seasons
         .iter()
         .filter_map(|s| Some((s, data.remove(&s.id)?)))
@@ -1279,7 +1280,7 @@ mod tests {
         async fn playoff_ranks_for_player(&self, user: UserId, _: SeasonId) -> Result<Vec<PlayoffRank>, ()> {
             Ok(self.ranks.borrow().iter().filter(|r| r.user_id == user).copied().collect())
         }
-        async fn archive(&self) -> Result<Archive, ()> {
+        async fn archive(&self, _: &[SeasonId]) -> Result<Archive, ()> {
             let id = SeasonId(1);
             Ok(Archive {
                 games: self.games_for_season(id).await?,
