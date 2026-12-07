@@ -32,7 +32,7 @@ export function Bracket({ field: f, ranking }: { field: Field; ranking: number[]
   };
 
   const box = useRef<HTMLDivElement>(null);
-  const [links, setLinks] = useState<string[]>([]);
+  const [links, setLinks] = useState({ paths: [] as string[], w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -40,20 +40,18 @@ export function Bracket({ field: f, ranking }: { field: Field; ranking: number[]
       const origin = el.getBoundingClientRect();
       const at = (e: Element, right: boolean) => {
         const b = e.getBoundingClientRect();
-        return { x: (right ? b.right : b.left) - origin.left, y: b.top + b.height / 2 - origin.top };
+        return { x: (right ? b.right : b.left) - origin.left + el.scrollLeft, y: b.top + b.height / 2 - origin.top + el.scrollTop };
       };
-      setLinks(
-        getComputedStyle(el).overflowX !== "visible"
-          ? []
-          : f.games.flatMap((g) =>
-              [g.a, g.b].flatMap((r, i) => {
-                if (!("winner" in r)) return [];
-                const from = at(el.querySelector(`[data-game="${r.winner}"]`)!, true);
-                const to = at(el.querySelector(`[data-game="${g.id}"]`)!.querySelectorAll(".bslot")[i], false);
-                return `M${from.x} ${from.y}H${(from.x + to.x) / 2}V${to.y}H${to.x}`;
-              }),
-            ),
+      const paths = f.games.flatMap((g) =>
+        [g.a, g.b].flatMap((r, i) => {
+          if (!("winner" in r)) return [];
+          const from = at(el.querySelector(`[data-game="${r.winner}"]`)!, true);
+          const to = at(el.querySelector(`[data-game="${g.id}"]`)!.querySelectorAll(".bslot")[i], false);
+          return `M${from.x} ${from.y}H${(from.x + to.x) / 2}V${to.y}H${to.x}`;
+        }),
       );
+      const last = el.lastElementChild as HTMLElement;
+      setLinks({ paths, w: last.offsetLeft + last.offsetWidth, h: el.clientHeight });
     };
     draw();
     const watch = new ResizeObserver(draw);
@@ -68,8 +66,8 @@ export function Bracket({ field: f, ranking }: { field: Field; ranking: number[]
   return (
     <div className="bracketwrap">
       <div className="bracket" data-testid="bracket" ref={box}>
-        <svg className="blinks" aria-hidden="true">
-          {links.map((d) => <path key={d} d={d} />)}
+        <svg className="blinks" width={links.w} height={links.h} aria-hidden="true">
+          {links.paths.map((d) => <path key={d} d={d} />)}
         </svg>
         {f.rounds.map((name, r) => (
           <section key={name} className="bcol" aria-label={name}>
