@@ -19,11 +19,12 @@ function api(size: number, byes: number): ApiPlayoff {
   const team = (seed: number): Side => ({ team: seed });
   const winners = Array.from({ length: (size - byes) / 2 }, (_, k) => add(0, team(byes + 1 + k), team(size - k)));
   let round = 1;
-  let pairs: [Side, Side][] = Array.from({ length: byes }, (_, k) => [team(k + 1), { winner: winners[byes - 1 - k] }]);
+  const outer = (ids: number[]): [Side, Side][] => ids.slice(0, ids.length / 2).map((id, k) => [{ winner: id }, { winner: ids[ids.length - 1 - k] }]);
+  let pairs: [Side, Side][] = byes ? Array.from({ length: byes }, (_, k) => [team(k + 1), { winner: winners[byes - 1 - k] }]) : outer(winners);
   for (;;) {
     const ids = pairs.map(([a, b]) => add(round, a, b));
     if (ids.length === 1) break;
-    pairs = ids.slice(0, ids.length / 2).map((id, k) => [{ winner: id }, { winner: ids[ids.length - 1 - k] }]);
+    pairs = outer(ids);
     round++;
   }
   const slot = (s: Side, k: number): ApiSlot =>
@@ -78,6 +79,24 @@ describe("bracket", () => {
     const f24 = toField(api(24, 8));
     expect(whoIn(f24, road(f24, 101)[0].opponent)).toContain("#16");
     expect(road(f24, 109).map((s) => f24.rounds[s.game.round])).toEqual(["First round", "Second round", "Quarterfinal", "Semifinal", "Final"]);
+  });
+
+  it.each([
+    [12, 4],
+    [8, 0],
+    [4, 0],
+    [24, 8],
+  ])("orders a %i-team field with %i byes so each game is level with the game it feeds", (size, byes) => {
+    const p = api(size, byes);
+    p.games.reverse();
+    p.games.sort((a, b) => ((a.id * 7) % 5) - ((b.id * 7) % 5));
+    const f = toField(p);
+    const rounds = f.rounds.map((_, r) => f.games.filter((g) => g.round === r));
+    expect(rounds.at(-1)).toHaveLength(1);
+    rounds.slice(1).forEach((games, r) => {
+      const feeders = games.flatMap((g) => [g.a, g.b]).flatMap((s) => ("winner" in s ? [s.winner] : []));
+      expect(feeders).toEqual(rounds[r].map((g) => g.id));
+    });
   });
 
   it("resolves a slot to its team once the feeder game has a winner", () => {

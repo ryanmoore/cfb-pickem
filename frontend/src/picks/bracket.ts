@@ -15,11 +15,21 @@ export function toField({ teams, games }: ApiPlayoff): Field {
     const left = last - r;
     return ["Final", "Semifinal", "Quarterfinal"][left] ?? ["First round", "Second round"][r] ?? `Round ${r + 1}`;
   });
-  return {
-    teams: new Map(teams.map((t) => [t.team_season_id, t])),
-    games: games.map((g) => ({ id: g.id, round: g.round!, name: g.name, kickoffAt: g.kickoff_at, a: ref(g.slots[0]), b: ref(g.slots[1]), winner: g.winner })),
-    rounds,
+  const all = games.map((g) => ({ id: g.id, round: g.round!, name: g.name, kickoffAt: g.kickoff_at, a: ref(g.slots[0]), b: ref(g.slots[1]), winner: g.winner }));
+  return { teams: new Map(teams.map((t) => [t.team_season_id, t])), games: inBracketOrder(all), rounds };
+}
+
+/** The games walked from the final, slot a before slot b, so each game sits level with the game it feeds. */
+export function inBracketOrder(games: BGame[]): BGame[] {
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const seen = new Set<BGame>();
+  const walk = (g: BGame) => {
+    seen.add(g);
+    for (const r of [g.a, g.b]) if ("winner" in r) walk(byId.get(r.winner)!);
   };
+  const last = Math.max(...games.map((g) => g.round));
+  games.filter((g) => g.round === last).forEach(walk);
+  return [...seen];
 }
 
 const gameOf = (f: Field, id: number) => f.games.find((g) => g.id === id)!;

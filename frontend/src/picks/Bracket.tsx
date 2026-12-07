@@ -1,6 +1,7 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { fmt } from "../ui";
 import { formatKickoff } from "./kickoff";
-import { earned, gameLabel, resolve, teamLabel, type BGame, type Field, type Ref } from "./bracket";
+import { earned, resolve, teamLabel, whoIn, type BGame, type Field, type Ref } from "./bracket";
 
 /**
  * The playoff laid out by round: columns swiped on a phone, side by side on a
@@ -15,8 +16,7 @@ export function Bracket({ field: f, ranking }: { field: Field; ranking: number[]
   const slot = (g: BGame, r: Ref) => {
     const team = resolve(f, r);
     if (team === undefined) {
-      const feeder = f.games.find((x) => "winner" in r && x.id === r.winner)!;
-      return <div className="bslot tbd">winner of {gameLabel(f, feeder)}</div>;
+      return <div className="bslot tbd">{whoIn(f, r)}</div>;
     }
     const won = g.winner === team;
     const { wins } = f.teams.get(team)!;
@@ -31,13 +31,46 @@ export function Bracket({ field: f, ranking }: { field: Field; ranking: number[]
     );
   };
 
+  const box = useRef<HTMLDivElement>(null);
+  const [links, setLinks] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const draw = () => {
+      const origin = el.getBoundingClientRect();
+      const at = (e: Element, right: boolean) => {
+        const b = e.getBoundingClientRect();
+        return { x: (right ? b.right : b.left) - origin.left, y: b.top + b.height / 2 - origin.top };
+      };
+      setLinks(
+        getComputedStyle(el).overflowX !== "visible"
+          ? []
+          : f.games.flatMap((g) =>
+              [g.a, g.b].flatMap((r, i) => {
+                if (!("winner" in r)) return [];
+                const from = at(el.querySelector(`[data-game="${r.winner}"]`)!, true);
+                const to = at(el.querySelector(`[data-game="${g.id}"]`)!.querySelectorAll(".bslot")[i], false);
+                return `M${from.x} ${from.y}H${(from.x + to.x) / 2}V${to.y}H${to.x}`;
+              }),
+            ),
+      );
+    };
+    draw();
+    const watch = new ResizeObserver(draw);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [f]);
+
   const scored = [...f.teams.values()]
     .filter((t) => t.wins > 0)
     .map((t) => ({ t, pts: earned(size, rank(t.team_season_id), t.wins) }))
     .sort((a, b) => b.pts - a.pts);
   return (
     <div className="bracketwrap">
-      <div className="bracket" data-testid="bracket">
+      <div className="bracket" data-testid="bracket" ref={box}>
+        <svg className="blinks" aria-hidden="true">
+          {links.map((d) => <path key={d} d={d} />)}
+        </svg>
         {f.rounds.map((name, r) => (
           <section key={name} className="bcol" aria-label={name}>
             <h3>{name}</h3>
@@ -45,7 +78,7 @@ export function Bracket({ field: f, ranking }: { field: Field; ranking: number[]
               {f.games
                 .filter((g) => g.round === r)
                 .map((g) => (
-                  <div key={g.id} className="bgame">
+                  <div key={g.id} className="bgame" data-game={g.id}>
                     <small className="bowl">
                       {g.name && <b>{g.name}</b>}
                       <span>{formatKickoff(g.kickoffAt)}</span>
