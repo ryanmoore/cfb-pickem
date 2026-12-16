@@ -107,6 +107,10 @@
 .ep-side.won .ep-th .sc { background: var(--turf); color: #fff; }
 .ep-side.lost .ep-th .sc { color: var(--cran-dk); }
 .groupt .refresh { margin-left: auto; min-height: 30px; padding: 0 10px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--paper); color: var(--ink); font: 700 0.75rem system-ui; cursor: pointer; }
-.ep-tile.playoff .ep-info { background: #fff6dc; }
-.ep-state.po { background: var(--gold-dk); }
+.ep-tile.playoff { border: 2px solid var(--gold-dk); box-shadow: 0 2px 0 var(--gold-dk); }
+.ep-tile.playoff.live { border-color: var(--cran); }
+.ep-tile.playoff:target { box-shadow: 0 0 0 3px var(--gold); }
+.ep-tile.playoff .ep-info { background: var(--gold); color: var(--gold-ink); }
+.ep-tile.playoff .ep-info .when { color: var(--gold-ink); }
+.ep-state.po { background: var(--gold-ink); color: var(--gold-lt); }
 .ep-th .ph { overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--muted); }
