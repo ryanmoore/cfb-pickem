@@ -107,3 +107,6 @@
 .ep-side.won .ep-th .sc { background: var(--turf); color: #fff; }
 .ep-side.lost .ep-th .sc { color: var(--cran-dk); }
 .groupt .refresh { margin-left: auto; min-height: 30px; padding: 0 10px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--paper); color: var(--ink); font: 700 0.75rem system-ui; cursor: pointer; }
+.ep-tile.playoff .ep-info { background: #fff6dc; }
+.ep-state.po { background: var(--gold-dk); }
+.ep-th .ph { overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--muted); }

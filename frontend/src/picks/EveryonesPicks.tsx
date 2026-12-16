@@ -6,6 +6,7 @@ import { ordinal } from "../YourSeasons";
 import { byDay, byPoints, gameSides, gameState, livePicks, maxPoints, placeBlock, playoffBoard, teamRows, type GameState, type Players, type Row } from "./everyone";
 import { formatDay, formatWhen } from "./kickoff";
 import { slotName } from "./model";
+import { gameLabel, resolve, teamLabel, toField, type Field } from "./bracket";
 import "./everyones.css";
 
 /**
@@ -50,6 +51,38 @@ function Tile({ game, games, state, players, max }: { game: ApiGame; games: ApiG
               {slot.team?.record && `${slot.team.record} · `}{rows.length} {rows.length === 1 ? "pick" : "picks"} · {total} pts
             </small>
             <PickRows rows={rows} max={max} flip={i === 1} />
+          </div>
+        );
+      })}
+    </article>
+  );
+}
+
+/** A playoff game: teams (or who feeds the slot), kickoff and result. Playoff games take no picks, so there are no pick rows. */
+function PlayoffTile({ game, field, state }: { game: ApiGame; field: Field; state: GameState }) {
+  const bg = field.games.find((g) => g.id === game.id)!;
+  return (
+    <article className={`ep-tile playoff ${state}`} id={`g-${game.id}`}>
+      <div className="ep-info">
+        <b className="bowl" title={game.name}>{game.name}</b>
+        <span className="ep-state po">Playoff</span>
+        {state === "live" && <span className="ep-state live">● Underway</span>}
+        {state === "final" && <span className="ep-state final">Final</span>}
+        {state === "next" && <span className="when">{formatWhen(game.kickoff_at)}</span>}
+      </div>
+      {[bg.a, bg.b].map((r, i) => {
+        const team = resolve(field, r);
+        const t = team === undefined ? undefined : field.teams.get(team);
+        const status = bg.winner === undefined ? "open" : bg.winner === team ? "won" : "lost";
+        const score = game.slots[i].score;
+        const waiting = "winner" in r ? `Winner of ${gameLabel(field, field.games.find((g) => g.id === r.winner)!)}` : "";
+        return (
+          <div key={game.slots[i].id} className={`ep-side ${i ? "b" : "a"} ${status}`}>
+            <h4 className="ep-th">
+              {t ? <>{status === "won" && "✓ "}<TeamTag team={t}>{teamLabel(field, t.team_season_id)}</TeamTag>{t.mascot && <span className="mc"> {t.mascot}</span>}</> : <span className="ph">{waiting}</span>}
+              {score !== null && <b className="sc">{score}</b>}
+            </h4>
+            {t?.record && <small className="ep-sub">{t.record}</small>}
           </div>
         );
       })}
@@ -194,7 +227,11 @@ export function EveryonesPicks({ year }: { year: number }) {
   if (!players.length) return <p>Nobody made picks this season.</p>;
   const now = Date.now();
   const all = games.data.games;
-  const chrono = [...all].sort((a, b) => a.kickoff_at.localeCompare(b.kickoff_at));
+  const bracket = games.data.playoff;
+  const field = bracket?.games.length ? toField(bracket) : null;
+  const poIds = new Set(bracket?.games.map((g) => g.id));
+  const schedule = [...all, ...(bracket?.games ?? [])];
+  const chrono = [...schedule].sort((a, b) => a.kickoff_at.localeCompare(b.kickoff_at));
   const sections = {
     live: chrono.filter((g) => gameState(g, now) === "live"),
     next: chrono.filter((g) => gameState(g, now) === "next"),
@@ -207,7 +244,7 @@ export function EveryonesPicks({ year }: { year: number }) {
       <section className="ep-sec" id={state}>
         <h3 className="groupt">{title} <span className="pill">{sections[state].length}</span>{state === "live" && <RefreshButton />}</h3>
         <div className="ep-games">
-          {sections[state].map((g) => <Tile key={g.id} game={g} games={all} state={state} players={players} max={max} />)}
+          {sections[state].map((g) => (poIds.has(g.id) ? <PlayoffTile key={g.id} game={g} field={field!} state={state} /> : <Tile key={g.id} game={g} games={all} state={state} players={players} max={max} />))}
         </div>
       </section>
     );
@@ -224,7 +261,7 @@ export function EveryonesPicks({ year }: { year: number }) {
         </div>
         {daysOpen && (
           <div className="days">
-            {byDay(all).map(({ key, games: gs }) => {
+            {byDay(schedule).map(({ key, games: gs }) => {
               const done = gs.every((g) => gameState(g, now) === "final");
               return (
                 <a key={key} className={done ? "done" : undefined} href={`#g-${gs[0].id}`}>
