@@ -95,8 +95,8 @@ The Worker treats a token as the automation only when its client id equals the
 unset, or for any other service token, the caller is anonymous.
 
 The automation can apply, replace, dry-run and delete drafts, manage personal
-pick deadlines (section 6), and read draft seasons on the read routes to check the result. It cannot publish, record
-results or save picks (all 403), and it is not a player: `/api/me` reports it
+pick deadlines (section 6), and read draft seasons on the read routes to check the result. It can also record and clear game results. It cannot publish
+or save picks (both 403), and it is not a player: `/api/me` reports it
 as not signed in and it appears in no standings or progress. Locally, set
 `PICKEM_DEV_AUTOMATION=1` on the devserver to make every request the automation.
 

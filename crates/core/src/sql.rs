@@ -191,6 +191,9 @@ pub const BUMP_GENERATION_FOR_PICKS: &str = "UPDATE season SET generation = gene
 pub const UPSERT_RESULT: &str = "INSERT OR REPLACE INTO game_result (game_id, winner_slot_id, source, recorded_at)
      VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))";
 
+/// Parameters: game.
+pub const DELETE_RESULT: &str = "DELETE FROM game_result WHERE game_id = ?1";
+
 pub const BUMP_GENERATION: &str =
     "UPDATE season SET generation = generation + 1 WHERE id = ?1 RETURNING generation";
 

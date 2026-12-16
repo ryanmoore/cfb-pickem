@@ -275,6 +275,14 @@ impl Storage for SqliteStorage {
         tx.commit()?;
         Ok(generation)
     }
+
+    async fn clear_result(&self, season: SeasonId, game: GameId) -> Result<u64, Self::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(sql::DELETE_RESULT, params![game.0])?;
+        let generation = bump_generation(&tx, season)?;
+        tx.commit()?;
+        Ok(generation)
+    }
 }
 
 fn season_row(r: &Row) -> rusqlite::Result<Season> {

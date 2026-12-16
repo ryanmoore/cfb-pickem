@@ -265,9 +265,10 @@ pub async fn route<S: Storage>(
         ("GET", ["api", "seasons", year, "picks"]) => picks(storage, year, identity, key, now).await,
         ("GET", ["api", "seasons", year, "progress"]) => progress(storage, year, identity, key).await,
         ("PUT", ["api", "seasons", year, "picks"]) => put_picks(storage, year, req, key, now).await,
-        ("POST", ["api", "seasons", year, "games", id, "result"]) => {
+        ("POST", ["api", "admin", "seasons", year, "games", id, "result"]) => {
             record_result(storage, year, id, req, key).await
         }
+        ("DELETE", ["api", "admin", "seasons", year, "games", id, "result"]) => clear_result(storage, year, id, req, key).await,
         ("PUT", ["api", "admin", "seasons", year, "draft"]) => put_draft(storage, year, req, key, now, false).await,
         ("POST", ["api", "admin", "seasons", year, "draft", "dry-run"]) => put_draft(storage, year, req, key, now, true).await,
         ("GET", ["api", "admin", "seasons", year, "pick-deadlines"]) => list_deadlines(storage, year, req, key).await,
@@ -282,7 +283,7 @@ pub async fn route<S: Storage>(
         ("POST", ["api", "admin", "requests", id, "ingest"]) => ingest_request(storage, id, req, key, now).await,
         (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
         | (_, ["api", "admin", "requests"] | ["api", "admin", "requests", "new"] | ["api", "admin", "requests", _, "ingest"])
-        | (_, ["api", "seasons", _, "games", _, "result"])
+        | (_, ["api", "admin", "seasons", _, "games", _, "result"])
         | (_, ["api", "admin", "seasons", _, "pick-deadlines"] | ["api", "admin", "seasons", _, "pick-deadlines", _])
         | (_, ["api", "admin", "seasons", _, "draft" | "publish"] | ["api", "admin", "seasons", _, "draft", "dry-run"]) => {
             Ok(Reply::error(405, "method not allowed"))
@@ -890,17 +891,10 @@ async fn record_result<S: Storage>(
     req: &Request<'_>,
     email_key: &[u8],
 ) -> Result<Reply, S::Error> {
-    if let Err(reply) = require_admin(storage, req.identity, email_key).await? {
-        return Ok(reply);
-    }
-    let Some(season) = season_by_year(storage, year).await? else {
-        return Ok(Reply::error(404, "no such season"));
+    let (season, game_id) = match game_in_season(storage, year, game_id, req, email_key).await? {
+        Ok(found) => found,
+        Err(reply) => return Ok(reply),
     };
-    let game_id = GameId(game_id.parse().unwrap_or(-1));
-    let games = storage.games_for_season(season.id).await?;
-    if !games.iter().any(|g| g.id == game_id) {
-        return Ok(Reply::error(404, "no such game in this season"));
-    }
     let Ok(body) = serde_json::from_slice::<ResultBody>(req.body) else {
         return Ok(Reply::error(400, "body must be {\"winner_slot_id\": id}"));
     };
@@ -911,6 +905,42 @@ async fn record_result<S: Storage>(
     let result = GameResult { game_id, winner_slot_id: body.winner_slot_id, source: ResultSource::Manual };
     let generation = storage.record_result(season.id, result).await?;
     Ok(Reply::json(200, &serde_json::json!({ "generation": generation })))
+}
+
+async fn clear_result<S: Storage>(
+    storage: &S,
+    year: &str,
+    game_id: &str,
+    req: &Request<'_>,
+    email_key: &[u8],
+) -> Result<Reply, S::Error> {
+    let (season, game_id) = match game_in_season(storage, year, game_id, req, email_key).await? {
+        Ok(found) => found,
+        Err(reply) => return Ok(reply),
+    };
+    let generation = storage.clear_result(season.id, game_id).await?;
+    Ok(Reply::json(200, &serde_json::json!({ "generation": generation })))
+}
+
+/// The season and game a result route names, after the admin check.
+async fn game_in_season<S: Storage>(
+    storage: &S,
+    year: &str,
+    game_id: &str,
+    req: &Request<'_>,
+    email_key: &[u8],
+) -> Result<Result<(Season, GameId), Reply>, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(Err(reply));
+    }
+    let Some(season) = season_by_year(storage, year).await? else {
+        return Ok(Err(Reply::error(404, "no such season")));
+    };
+    let game_id = GameId(game_id.parse().unwrap_or(-1));
+    if !storage.games_for_season(season.id).await?.iter().any(|g| g.id == game_id) {
+        return Ok(Err(Reply::error(404, "no such game in this season")));
+    }
+    Ok(Ok((season, game_id)))
 }
 
 /// The admin or the automation, or the reply that turns the caller away. The
@@ -1482,6 +1512,11 @@ mod tests {
             self.generation.set(self.generation.get() + 1);
             Ok(self.generation.get())
         }
+        async fn clear_result(&self, _: SeasonId, game: GameId) -> Result<u64, ()> {
+            self.results.borrow_mut().retain(|r| r.game_id != game);
+            self.generation.set(self.generation.get() + 1);
+            Ok(self.generation.get())
+        }
     }
 
     impl<'a> From<Option<&'a str>> for Identity<'a> {
@@ -1638,15 +1673,21 @@ mod tests {
         let entry = r#"{"picks":[{"game_id":1,"slot_id":11,"confidence":2},{"game_id":2,"slot_id":20,"confidence":1}]}"#;
         let result = r#"{"winner_slot_id":10}"#;
         let picks = "/api/seasons/2023/picks";
-        let game1 = "/api/seasons/2023/games/1/result";
+        let game1 = "/api/admin/seasons/2023/games/1/result";
         assert_eq!(send(&fake, "PUT", picks, None, entry).0, 401);
         assert_eq!(send(&fake, "PUT", picks, Some("stranger@example.com"), entry).0, 403);
         assert_eq!(send(&fake, "POST", game1, None, result).0, 401);
         assert_eq!(send(&fake, "POST", game1, Some(BO), result).0, 403);
+        assert_eq!(send(&fake, "DELETE", game1, Some(BO), "").0, 403);
         assert!(fake.results.borrow().is_empty());
 
         assert_eq!(send(&fake, "PUT", picks, Some(BO), entry), (200, serde_json::json!({"generation": 2, "version": "2023-12-21T00:00:00.000Z"})));
         assert_eq!(fake.picks.borrow()[0], pick(2, 1, 11, 2));
+        // The automation records and clears results too.
+        assert_eq!(send(&fake, "POST", game1, BOT, result).0, 200);
+        assert_eq!(fake.results.borrow().len(), 1);
+        assert_eq!(send(&fake, "DELETE", game1, BOT, "").0, 200);
+        assert!(fake.results.borrow().is_empty());
         assert_eq!(send(&fake, "POST", game1, Some(ANN), result).0, 200);
         // An admin can fix a mistake by recording again.
         assert_eq!(send(&fake, "POST", game1, Some(ANN), r#"{"winner_slot_id":11}"#).0, 200);
@@ -1655,6 +1696,8 @@ mod tests {
         // The result shows in the games list and moves the standings.
         assert_eq!(get(&fake, "/api/seasons/2023/games", None).1["games"][1]["winner_slot_id"], 11);
         assert_eq!(send_at(&fake, LOCKED, "GET", "/api/seasons/2023/standings", None, "").1["standings"][0]["total"], 2.0);
+        assert_eq!(send(&fake, "DELETE", game1, Some(ANN), "").0, 200);
+        assert_eq!(get(&fake, "/api/seasons/2023/games", None).1["games"][1]["winner_slot_id"], serde_json::Value::Null);
     }
 
     #[test]
@@ -1727,7 +1770,7 @@ mod tests {
         );
 
         // The unset game scores 0 even once decided, and was never in play.
-        send(&fake, "POST", "/api/seasons/2023/games/1/result", Some(ANN), r#"{"winner_slot_id":10}"#);
+        send(&fake, "POST", "/api/admin/seasons/2023/games/1/result", Some(ANN), r#"{"winner_slot_id":10}"#);
         let after = send_at(&fake, LOCKED, "GET", "/api/seasons/2023/standings", None, "").1["standings"][0].clone();
         assert_eq!((after["total"].clone(), after["max_possible"].clone()), (0.0.into(), 1.0.into()));
         assert_eq!(get(&fake, "/api/seasons/1999/progress", None).0, 404);
@@ -1739,7 +1782,7 @@ mod tests {
         let attempt = |content_type, origin| {
             let req = Request {
                 method: "POST",
-                path: "/api/seasons/2023/games/1/result",
+                path: "/api/admin/seasons/2023/games/1/result",
                 identity: Identity::Email(ANN),
                 content_type,
                 origin,
@@ -1776,7 +1819,7 @@ mod tests {
     }
 
     fn win(fake: &Fake, game: i64, slot: i64) {
-        let path = format!("/api/seasons/2023/games/{game}/result");
+        let path = format!("/api/admin/seasons/2023/games/{game}/result");
         assert_eq!(send(fake, "POST", &path, Some(ANN), &format!(r#"{{"winner_slot_id":{slot}}}"#)).0, 200);
     }
 

@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type LoadSummary, type Season } from "./api";
+import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, fetchGames, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, clearResult, recordResult, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type LoadSummary, type Season } from "./api";
 import { documentYear, localInput } from "./admin";
+import { Cells } from "./picks/Cells";
+import { toGames } from "./picks/model";
 import { requestDate } from "./Suggest";
 import { formatKickoff } from "./picks/kickoff";
 import { PanelError, Skeleton, useSeasons } from "./ui";
@@ -193,6 +195,58 @@ function Deadlines() {
   );
 }
 
+/** Record or clear each game's winner; games that have kicked off without a result come first. */
+function Results() {
+  const qc = useQueryClient();
+  const { data: seasons, error: seasonsError } = useSeasons();
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [failure, setFailure] = useState<Error | null>(null);
+  const published = seasons?.filter((s) => !s.draft);
+  const year = chosen ?? published?.[0]?.year;
+  const api = useQuery({ queryKey: ["games", year], queryFn: () => fetchGames(year!), enabled: year !== undefined });
+  const change = (call: Promise<unknown>) =>
+    call.then(
+      () => {
+        setFailure(null);
+        return Promise.all(["games", "standings", "picks"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      },
+      setFailure,
+    );
+  const now = new Date().toISOString();
+  const due = (g: { kickoffAt: string; winner?: number }) => g.winner === undefined && g.kickoffAt <= now;
+  const games = api.data && toGames(api.data.games).sort((a, b) => Number(due(b)) - Number(due(a)) || a.kickoffAt.localeCompare(b.kickoffAt));
+  const error = seasonsError ?? api.error;
+  return (
+    <section className="panel">
+      <h2>Results</h2>
+      {error ? <PanelError error={error} /> : !published || !games ? <Skeleton lines={3} /> : (
+        <>
+          <label className="seasonpick">
+            Season
+            <select value={year} onChange={(e) => setChosen(Number(e.target.value))}>
+              {published.map((s) => <option key={s.year} value={s.year}>{s.year}</option>)}
+            </select>
+          </label>
+          {failure && <PanelError error={failure} />}
+          <ul className="results">
+            {games.map((g) => (
+              <li key={g.id} className={due(g) ? "due" : undefined}>
+                <Cells
+                  game={g}
+                  pts={0}
+                  pick={g.winner}
+                  onPick={g.slots.every((s) => s.look) ? (slot) => change(recordResult(year!, g.id, slot)) : undefined}
+                  end={g.winner !== undefined && <button onClick={() => change(clearResult(year!, g.id))}>Clear</button>}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 function RequestRow({ request }: { request: FeatureRequest }) {
   const qc = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
@@ -234,6 +288,7 @@ export function Admin() {
       <h2 className="label">Admin</h2>
       <DocumentPanel />
       <Drafts />
+      <Results />
       <Deadlines />
       <Requests />
     </div>

@@ -195,7 +195,7 @@ fn the_automation_edits_drafts_and_nothing_else() {
         ("GET", "/api/seasons/2025/games", &empty, [404, 404, 200, 200, 404]),
         ("POST", "/api/admin/seasons/2025/draft/dry-run", &doc, [401, 403, 200, 200, 401]),
         ("PUT", "/api/admin/seasons/2025/draft", &doc, [401, 403, 200, 200, 401]),
-        ("POST", "/api/seasons/2025/games/1/result", &empty, [401, 403, 404, 403, 401]),
+        ("POST", "/api/admin/seasons/2025/games/1/result", &empty, [401, 403, 404, 404, 401]),
         ("PUT", "/api/seasons/2025/picks", &picks, [401, 404, 422, 403, 401]),
         ("POST", "/api/admin/seasons/2025/publish", &empty, [401, 403, 200, 403, 401]),
         ("DELETE", "/api/admin/seasons/2025/draft", &empty, [401, 403, 409, 200, 401]),

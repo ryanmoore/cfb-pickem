@@ -424,4 +424,13 @@ impl Storage for D1Storage {
         .await?
         .ok_or_else(|| Error::RustError("season not found".into()))
     }
+
+    async fn clear_result(&self, season: SeasonId, game: GameId) -> Result<u64> {
+        self.batch_generation(vec![
+            self.0.prepare(sql::DELETE_RESULT).bind(&[num(game.0)])?,
+            self.0.prepare(sql::BUMP_GENERATION).bind(&[num(season.0)])?,
+        ])
+        .await?
+        .ok_or_else(|| Error::RustError("season not found".into()))
+    }
 }

@@ -223,6 +223,10 @@ export const submitRequest = (body: string) => send<{ id: number }>("POST", "/ap
 export const fetchAllRequests = () => get<{ requests: FeatureRequest[] }>("/api/admin/requests").then((r) => r.requests);
 export const ingestRequest = (id: number) => send<unknown>("POST", `/api/admin/requests/${id}/ingest`);
 
+export const recordResult = (year: number, game: number, winner_slot_id: number) =>
+  send<unknown>("POST", `/api/admin/seasons/${year}/games/${game}/result`, { winner_slot_id });
+export const clearResult = (year: number, game: number) => send<unknown>("DELETE", `/api/admin/seasons/${year}/games/${game}/result`);
+
 /** A player's own pick deadline for a season, later than the season's lock; admins and the automation only. */
 export type PickDeadline = { user_id: number; deadline_at: string };
 

@@ -5,7 +5,7 @@
 //! Because both sit behind this one trait, the two build paths differ only in
 //! their adapter — there is no second copy of the rules to drift.
 
-use crate::model::{EmailHash, Event, FeatureRequest, Game, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
+use crate::model::{EmailHash, Event, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
 use chrono::{DateTime, Utc};
 use crate::season_doc::SeasonDoc;
 
@@ -128,4 +128,7 @@ pub trait Storage {
 
     /// Record a winner and bump the season's generation in one transaction.
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error>;
+
+    /// Remove a game's result and bump the season's generation in one transaction.
+    async fn clear_result(&self, season: SeasonId, game: GameId) -> Result<u64, Self::Error>;
 }
