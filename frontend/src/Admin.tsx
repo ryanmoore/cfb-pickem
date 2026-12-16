@@ -6,6 +6,7 @@ import { Cells } from "./picks/Cells";
 import { toGames } from "./picks/model";
 import { requestDate } from "./Suggest";
 import { formatKickoff } from "./picks/kickoff";
+import { Tabs, showTab, tabInUrl } from "./Tabs";
 import { PanelError, Skeleton, useSeasons } from "./ui";
 import "./admin.css";
 
@@ -195,27 +196,36 @@ function Deadlines() {
   );
 }
 
-/** Record or clear each game's winner; games that have kicked off without a result come first. */
+/** Record or clear each game's winner; games that have kicked off without a result come first. A tap only stages a change, which Save applies. */
 function Results() {
   const qc = useQueryClient();
   const { data: seasons, error: seasonsError } = useSeasons();
   const [chosen, setChosen] = useState<number | null>(null);
   const [failure, setFailure] = useState<Error | null>(null);
+  const [pending, setPending] = useState<{ game: number; slot?: number } | null>(null);
+  const [busy, setBusy] = useState(false);
   const published = seasons?.filter((s) => !s.draft);
   const year = chosen ?? published?.[0]?.year;
   const api = useQuery({ queryKey: ["games", year], queryFn: () => fetchGames(year!), enabled: year !== undefined });
-  const change = (call: Promise<unknown>) =>
-    call.then(
-      () => {
-        setFailure(null);
-        return Promise.all(["games", "standings", "picks"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
-      },
-      setFailure,
-    );
+  const save = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      await (pending.slot === undefined ? clearResult(year!, pending.game) : recordResult(year!, pending.game, pending.slot));
+      setFailure(null);
+      setPending(null);
+      await Promise.all(["games", "standings", "picks"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+    } catch (e) {
+      setFailure(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
   const now = new Date().toISOString();
   const due = (g: { kickoffAt: string; winner?: number }) => g.winner === undefined && g.kickoffAt <= now;
   const games = api.data && toGames(api.data.games).sort((a, b) => Number(due(b)) - Number(due(a)) || a.kickoffAt.localeCompare(b.kickoffAt));
   const error = seasonsError ?? api.error;
+  const cancel = <button disabled={busy} onClick={() => setPending(null)}>{pending?.slot === undefined ? "Keep" : "Cancel"}</button>;
   return (
     <section className="panel">
       <h2>Results</h2>
@@ -223,23 +233,42 @@ function Results() {
         <>
           <label className="seasonpick">
             Season
-            <select value={year} onChange={(e) => setChosen(Number(e.target.value))}>
+            <select value={year} onChange={(e) => { setChosen(Number(e.target.value)); setPending(null); }}>
               {published.map((s) => <option key={s.year} value={s.year}>{s.year}</option>)}
             </select>
           </label>
           {failure && <PanelError error={failure} />}
           <ul className="results">
-            {games.map((g) => (
-              <li key={g.id} className={due(g) ? "due" : undefined}>
-                <Cells
-                  game={g}
-                  pts={0}
-                  pick={g.winner}
-                  onPick={g.slots.every((s) => s.look) ? (slot) => change(recordResult(year!, g.id, slot)) : undefined}
-                  end={g.winner !== undefined && <button onClick={() => change(clearResult(year!, g.id))}>Clear</button>}
-                />
-              </li>
-            ))}
+            {games.map((g) => {
+              const mine = pending?.game === g.id ? pending : null;
+              const staged = mine?.slot !== undefined;
+              return (
+                <li key={g.id} className={(due(g) ? "due" : "") + (staged ? " staged" : "")}>
+                  <Cells
+                    game={staged ? { ...g, winner: undefined } : g}
+                    pts={0}
+                    pick={staged ? mine.slot : g.winner}
+                    lite={staged}
+                    onPick={g.slots.every((s) => s.look) ? (slot) => setPending({ game: g.id, slot }) : undefined}
+                    end={staged && (
+                      <span className="confirm">
+                        <button className="primary" disabled={busy} onClick={save}>Save</button>
+                        {cancel}
+                      </span>
+                    )}
+                  />
+                  {g.winner !== undefined && !staged && (mine ? (
+                    <span className="confirm clear">
+                      Clear this result?
+                      <button className="danger" disabled={busy} onClick={save}>Clear result</button>
+                      {cancel}
+                    </span>
+                  ) : (
+                    <button className="quiet" onClick={() => setPending({ game: g.id })}>Clear result…</button>
+                  ))}
+                </li>
+              );
+            })}
           </ul>
         </>
       )}
@@ -277,20 +306,24 @@ function Requests() {
   );
 }
 
+const TABS = ["results", "deadlines", "seasons", "requests"] as const;
+const LABELS = { results: "Results", deadlines: "Deadlines", seasons: "Seasons", requests: "Requests" };
+
 /** Loads a season from a document, previews the draft and publishes it; admins only. */
 export function Admin() {
   const { data: me, error } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const [tab, setTab] = useState(() => tabInUrl(TABS));
   if (error) return <PanelError error={error} />;
   if (!me) return <Skeleton lines={4} />;
   if (!me.signed_in || !me.known || !me.is_admin) return <p role="status">This page is for admins only.</p>;
   return (
     <div className="picks admin narrow">
       <h2 className="label">Admin</h2>
-      <DocumentPanel />
-      <Drafts />
-      <Results />
-      <Deadlines />
-      <Requests />
+      <Tabs tabs={TABS} name="Admin" tab={tab} labels={LABELS} onChoose={(t) => { showTab(t, TABS); setTab(t); }} />
+      {tab === "results" && <Results />}
+      {tab === "deadlines" && <Deadlines />}
+      {tab === "seasons" && <><DocumentPanel /><Drafts /></>}
+      {tab === "requests" && <Requests />}
     </div>
   );
 }

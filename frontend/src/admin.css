@@ -23,6 +23,14 @@ a.me.admin-link { padding: 0; background: var(--cream); color: var(--turf-dk); t
 .admin .deadlines { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
 .admin .deadlines button { margin-left: 8px; }
 .admin .results { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
-.admin .results li { display: flex; gap: 10px; }
+.admin .results li { display: flex; flex-wrap: wrap; gap: 10px; }
+.admin .results li > .mu { flex: 1 1 0; min-width: 0; }
 .admin .results li:not(.due) { opacity: 0.85; }
 .admin .results .rk { display: none; }
+.admin .tabs { margin-bottom: 12px; }
+.admin .confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.admin .confirm.clear { flex-basis: 100%; justify-content: flex-end; font-size: 0.9rem; }
+.admin .results .quiet { flex-basis: 100%; margin: -6px 0 0; padding: 0; border: 0; background: none; box-shadow: none; min-height: 32px; text-align: right; font-size: 0.8rem; color: var(--muted); text-decoration: underline; }
+.admin .results .danger { background: var(--cran) !important; border-color: var(--cran) !important; color: var(--paper) !important; }
+.admin .results .staged .chip.on { background: var(--paper) !important; color: var(--ink) !important; border: 2px dashed var(--accent) !important; }
+.admin .results .staged .chip.on .nm::after { content: " (unsaved)"; font-weight: 400; font-size: 0.75rem; }

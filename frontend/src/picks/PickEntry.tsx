@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { PicksDoc } from "../api";
+import { PICK_TABS, Tabs, showTab, tabInUrl, type PickTab as Tab } from "../Tabs";
 import { CoachMarks, HINT_MAIN, HINT_PLAYOFF, HINT_SPOT } from "./CoachMarks";
 import { PickList } from "./PickList";
-import { PickTabs, showTab, tabInUrl, type Tab } from "./PickTabs";
 import { PLAYOFF_COACH, PlayoffRanking } from "./PlayoffRanking";
 import type { Field } from "./bracket";
 import { ROW, Spotlight } from "./Spotlight";
@@ -27,7 +27,7 @@ type Props = { year: number; name: string; games: Game[]; field?: Field; teams: 
 export function PickEntry({ year, name, games, field, teams, server, version }: Props) {
   const { entry, status, notice, clearNotice, setWinner, move, moveTeam, setDone, reset } = usePickEntry(year, name, games, teams, server, version);
   const byId = useMemo(() => new Map(games.map((g) => [g.id, g])), [games]);
-  const [tab, setTab] = useState<Tab>(() => (field ? tabInUrl() : "bowls"));
+  const [tab, setTab] = useState<Tab>(() => (field ? tabInUrl(PICK_TABS) : "bowls"));
   const [playoffSpot, setPlayoffSpot] = useState(false);
   // Each tab has its own first-visit coach marks; the help button brings the current tab's back.
   const hintOf = (t: Tab) => (t === "playoff" ? HINT_PLAYOFF : HINT_MAIN);
@@ -38,7 +38,7 @@ export function PickEntry({ year, name, games, field, teams, server, version }: 
   }, [tab]);
   const chooseTab = (t: Tab) => {
     setCoach(!localStorage.getItem(hintOf(t)));
-    showTab(t);
+    showTab(t, PICK_TABS);
     setTab(t);
   };
   const jumped = useRef(-1);
@@ -65,7 +65,9 @@ export function PickEntry({ year, name, games, field, teams, server, version }: 
     <div className="picks" style={{ "--row": ROW + "px" } as React.CSSProperties}>
       <div className="head">
         {field && (
-          <PickTabs
+          <Tabs
+            tabs={PICK_TABS}
+            name="Picks"
             tab={tab}
             onChoose={chooseTab}
             labels={{ bowls: `Bowls ${total - unpicked.length}/${total}`, playoff: entry.done ? "Playoff ✓" : "Playoff · to confirm" }}
