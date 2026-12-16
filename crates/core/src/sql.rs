@@ -94,6 +94,16 @@ pub const ADD_FEATURE_REQUEST: &str = "INSERT INTO feature_request (user_id, bod
 pub const INGEST_FEATURE_REQUEST: &str =
     "UPDATE feature_request SET ingested_at = COALESCE(ingested_at, ?2) WHERE id = ?1 RETURNING id";
 
+pub const PICK_DEADLINES: &str = "SELECT season_id, user_id, deadline_at FROM pick_deadline ORDER BY season_id, user_id";
+
+/// Parameters: season, user, deadline.
+pub const SET_PICK_DEADLINE: &str = "INSERT INTO pick_deadline (season_id, user_id, deadline_at) VALUES (?1, ?2, ?3)
+     ON CONFLICT (season_id, user_id) DO UPDATE SET deadline_at = excluded.deadline_at";
+
+/// Parameters: season, user.
+pub const REMOVE_PICK_DEADLINE: &str =
+    "DELETE FROM pick_deadline WHERE season_id = ?1 AND user_id = ?2 RETURNING user_id AS id";
+
 pub const PLAYOFF_RANKS_FOR_SEASON: &str = "SELECT user_id, team_season_id, rank
      FROM playoff_rank WHERE season_id = ?1 ORDER BY user_id, rank DESC";
 

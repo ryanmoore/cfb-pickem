@@ -6,7 +6,7 @@
 use chrono::{DateTime, Utc};
 use pickem_core::sql;
 use pickem_core::{
-    Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
+    Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
     SlotSource, Storage, Team, TeamId, TeamSeason, TeamSeasonId, User, UserId, SeasonDoc,
 };
 use serde::de::DeserializeOwned;
@@ -398,6 +398,20 @@ impl Storage for D1Storage {
 
     async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool> {
         let rows: Vec<IdRow> = self.query(sql::INGEST_FEATURE_REQUEST, &[num(id), sql::stamp(at).into()]).await?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn pick_deadlines(&self) -> Result<Vec<PickDeadline>> {
+        self.query(sql::PICK_DEADLINES, &[]).await
+    }
+
+    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<()> {
+        let args = [num(season.0), num(user.0), sql::stamp(at).into()];
+        self.0.prepare(sql::SET_PICK_DEADLINE).bind(&args)?.run().await.map(drop)
+    }
+
+    async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool> {
+        let rows: Vec<IdRow> = self.query(sql::REMOVE_PICK_DEADLINE, &[num(season.0), num(user.0)]).await?;
         Ok(!rows.is_empty())
     }
 

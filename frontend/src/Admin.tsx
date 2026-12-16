@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, ingestRequest, publishDraft, type AdminResult, type FeatureRequest, type LoadSummary, type Season } from "./api";
-import { documentYear } from "./admin";
+import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type LoadSummary, type Season } from "./api";
+import { documentYear, localInput } from "./admin";
 import { requestDate } from "./Suggest";
 import { formatKickoff } from "./picks/kickoff";
 import { PanelError, Skeleton, useSeasons } from "./ui";
@@ -140,6 +140,59 @@ function Drafts() {
   );
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Players with extra time to pick in a locked season; each sees that season as still open until their deadline. */
+function Deadlines() {
+  const qc = useQueryClient();
+  const { data: seasons, error: seasonsError } = useSeasons();
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [user, setUser] = useState("");
+  const [until, setUntil] = useState(() => localInput(new Date(Date.now() + DAY)));
+  const [failure, setFailure] = useState<Error | null>(null);
+  const published = seasons?.filter((s) => !s.draft);
+  const year = chosen ?? published?.[0]?.year;
+  const deadlines = useQuery({ queryKey: ["admin-deadlines", year], queryFn: () => fetchPickDeadlines(year!), enabled: year !== undefined });
+  const players = useQuery({ queryKey: ["progress", year], queryFn: () => fetchProgress(year!), enabled: year !== undefined });
+  const name = (id: number) => players.data?.find((p) => p.id === id)?.display_name ?? `Player ${id}`;
+  const change = (call: Promise<unknown>) =>
+    call.then(() => { setFailure(null); return qc.invalidateQueries({ queryKey: ["admin-deadlines", year] }); }, setFailure);
+  const error = seasonsError ?? deadlines.error ?? players.error;
+  return (
+    <section className="panel">
+      <h2>Late deadlines</h2>
+      {error ? <PanelError error={error} /> : !published || !deadlines.data || !players.data ? <Skeleton lines={3} /> : (
+        <>
+          <label className="seasonpick">
+            Season
+            <select value={year} onChange={(e) => setChosen(Number(e.target.value))}>
+              {published.map((s) => <option key={s.year} value={s.year}>{s.year}</option>)}
+            </select>
+          </label>
+          <ul className="deadlines">
+            {deadlines.data.map((d) => (
+              <li key={d.user_id}>
+                <b>{name(d.user_id)}</b> {formatKickoff(d.deadline_at)}
+                <button onClick={() => change(removePickDeadline(year!, d.user_id))}>Remove</button>
+              </li>
+            ))}
+            {!deadlines.data.length && <li>None.</li>}
+          </ul>
+          <div className="actions">
+            <select aria-label="Player" value={user} onChange={(e) => setUser(e.target.value)}>
+              <option value="">Player…</option>
+              {players.data.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+            </select>
+            <input type="datetime-local" aria-label="Deadline" value={until} onChange={(e) => setUntil(e.target.value)} />
+            <button className="primary" disabled={!user || !until} onClick={() => change(setPickDeadline(year!, Number(user), new Date(until).toISOString()))}>Set deadline</button>
+          </div>
+          {failure && <PanelError error={failure} />}
+        </>
+      )}
+    </section>
+  );
+}
+
 function RequestRow({ request }: { request: FeatureRequest }) {
   const qc = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
@@ -181,6 +234,7 @@ export function Admin() {
       <h2 className="label">Admin</h2>
       <DocumentPanel />
       <Drafts />
+      <Deadlines />
       <Requests />
     </div>
   );

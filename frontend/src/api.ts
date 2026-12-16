@@ -222,3 +222,13 @@ export const submitRequest = (body: string) => send<{ id: number }>("POST", "/ap
 /** Admins only; those not yet ingested come first. */
 export const fetchAllRequests = () => get<{ requests: FeatureRequest[] }>("/api/admin/requests").then((r) => r.requests);
 export const ingestRequest = (id: number) => send<unknown>("POST", `/api/admin/requests/${id}/ingest`);
+
+/** A player's own pick deadline for a season, later than the season's lock; admins and the automation only. */
+export type PickDeadline = { user_id: number; deadline_at: string };
+
+export const fetchPickDeadlines = (year: number) =>
+  get<{ deadlines: PickDeadline[] }>(`/api/admin/seasons/${year}/pick-deadlines`).then((r) => r.deadlines);
+export const setPickDeadline = (year: number, user: number, deadline_at: string) =>
+  send<unknown>("PUT", `/api/admin/seasons/${year}/pick-deadlines/${user}`, { deadline_at });
+export const removePickDeadline = (year: number, user: number) =>
+  send<unknown>("DELETE", `/api/admin/seasons/${year}/pick-deadlines/${user}`);

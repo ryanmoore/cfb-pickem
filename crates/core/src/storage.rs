@@ -5,7 +5,7 @@
 //! Because both sit behind this one trait, the two build paths differ only in
 //! their adapter — there is no second copy of the rules to drift.
 
-use crate::model::{EmailHash, Event, FeatureRequest, Game, GameResult, GameSlot, Pick, PlayoffRank, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
+use crate::model::{EmailHash, Event, FeatureRequest, Game, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
 use chrono::{DateTime, Utc};
 use crate::season_doc::SeasonDoc;
 
@@ -116,6 +116,15 @@ pub trait Storage {
 
     /// Mark a request ingested, keeping an earlier time; `false` when there is no such request.
     async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, Self::Error>;
+
+    /// Every personal pick deadline, across seasons; there are only a few.
+    async fn pick_deadlines(&self) -> Result<Vec<PickDeadline>, Self::Error>;
+
+    /// Set or replace a player's personal pick deadline for the season.
+    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<(), Self::Error>;
+
+    /// Remove a player's personal pick deadline; `false` when they had none.
+    async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool, Self::Error>;
 
     /// Record a winner and bump the season's generation in one transaction.
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error>;

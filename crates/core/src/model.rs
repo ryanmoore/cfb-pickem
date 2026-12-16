@@ -94,6 +94,14 @@ pub struct FeatureRequest {
     pub ingested_at: Option<String>,
 }
 
+/// A player's own pick deadline for a season, later than the season's lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickDeadline {
+    pub season_id: SeasonId,
+    pub user_id: UserId,
+    pub deadline_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: UserId,

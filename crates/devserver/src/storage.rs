@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use pickem_core::sql;
 use pickem_core::{
-    email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
+    email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
     SlotSource, SeasonDoc, Storage, Team, TeamId, TeamSeasonId, User, UserId,
 };
 use rusqlite::types::{Type, Value};
@@ -251,6 +251,20 @@ impl Storage for SqliteStorage {
 
     async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, Self::Error> {
         Ok(self.conn.query_row(sql::INGEST_FEATURE_REQUEST, params![id, sql::stamp(at)], |_| Ok(())).optional()?.is_some())
+    }
+
+    async fn pick_deadlines(&self) -> Result<Vec<PickDeadline>, Self::Error> {
+        let mut stmt = self.conn.prepare(sql::PICK_DEADLINES)?;
+        let rows = stmt.query_map([], |r| Ok(PickDeadline { season_id: SeasonId(r.get(0)?), user_id: UserId(r.get(1)?), deadline_at: timestamp(r, 2)? }))?;
+        rows.collect()
+    }
+
+    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<(), Self::Error> {
+        self.conn.execute(sql::SET_PICK_DEADLINE, params![season.0, user.0, sql::stamp(at)]).map(drop)
+    }
+
+    async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool, Self::Error> {
+        Ok(self.conn.query_row(sql::REMOVE_PICK_DEADLINE, params![season.0, user.0], |_| Ok(())).optional()?.is_some())
     }
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error> {

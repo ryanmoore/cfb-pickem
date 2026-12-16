@@ -9,3 +9,6 @@ export function documentYear(text: string): number | string {
   const year = (doc as { year?: unknown } | null)?.year;
   return Number.isInteger(year) ? (year as number) : 'The document needs a whole-number "year".';
 }
+
+/** A moment as the value of a `datetime-local` input, in the browser's time zone. */
+export const localInput = (d: Date) => new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);

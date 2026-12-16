@@ -15,7 +15,7 @@ use crate::access::Subject;
 use crate::bracket::Bracket;
 use crate::history::{self, Finish, Place};
 use crate::model::{
-    email_hash, Game, GameId, GameResult, GameSlot, Pick, PlayoffFormat, PlayoffRank, PlayoffSave, ResultSource, Season, SeasonId,
+    email_hash, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, ResultSource, Season, SeasonId,
     SlotId, SlotSource, TeamSeason, TeamSeasonId, User, UserId,
 };
 use crate::season_doc::{load_season, LoadError, SeasonDoc};
@@ -259,7 +259,7 @@ pub async fn route<S: Storage>(
         ("GET", ["api", "me"]) => me(storage, identity, key).await,
         ("PUT", ["api", "me"]) => rename_me(storage, req, key).await,
         ("GET", ["api", "seasons"]) => seasons(storage, identity, key, now).await,
-        ("GET", ["api", "history"]) => history_reply(storage, now).await,
+        ("GET", ["api", "history"]) => history_reply(storage, identity, key, now).await,
         ("GET", ["api", "seasons", year, "standings"]) => standings_reply(storage, year, identity, key, now).await,
         ("GET", ["api", "seasons", year, "games"]) => games(storage, year, identity, key).await,
         ("GET", ["api", "seasons", year, "picks"]) => picks(storage, year, identity, key, now).await,
@@ -270,6 +270,9 @@ pub async fn route<S: Storage>(
         }
         ("PUT", ["api", "admin", "seasons", year, "draft"]) => put_draft(storage, year, req, key, now, false).await,
         ("POST", ["api", "admin", "seasons", year, "draft", "dry-run"]) => put_draft(storage, year, req, key, now, true).await,
+        ("GET", ["api", "admin", "seasons", year, "pick-deadlines"]) => list_deadlines(storage, year, req, key).await,
+        ("PUT", ["api", "admin", "seasons", year, "pick-deadlines", user]) => set_deadline(storage, year, user, req, key).await,
+        ("DELETE", ["api", "admin", "seasons", year, "pick-deadlines", user]) => remove_deadline(storage, year, user, req, key).await,
         ("POST", ["api", "admin", "seasons", year, "publish"]) => publish_draft(storage, year, req, key).await,
         ("DELETE", ["api", "admin", "seasons", year, "draft"]) => delete_draft(storage, year, req, key).await,
         ("GET", ["api", "requests"]) => my_requests(storage, identity, key).await,
@@ -280,6 +283,7 @@ pub async fn route<S: Storage>(
         (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
         | (_, ["api", "admin", "requests"] | ["api", "admin", "requests", "new"] | ["api", "admin", "requests", _, "ingest"])
         | (_, ["api", "seasons", _, "games", _, "result"])
+        | (_, ["api", "admin", "seasons", _, "pick-deadlines"] | ["api", "admin", "seasons", _, "pick-deadlines", _])
         | (_, ["api", "admin", "seasons", _, "draft" | "publish"] | ["api", "admin", "seasons", _, "draft", "dry-run"]) => {
             Ok(Reply::error(405, "method not allowed"))
         }
@@ -344,6 +348,7 @@ async fn seasons<S: Storage>(
     email_key: &[u8],
     now: DateTime<Utc>,
 ) -> Result<Reply, S::Error> {
+    let locks = locks_for(storage, identity, email_key).await?;
     let mut seasons = storage.seasons().await?;
     if seasons.iter().any(|s| s.draft) && !sees_drafts(storage, identity, email_key).await? {
         seasons.retain(|s| !s.draft);
@@ -353,8 +358,8 @@ async fn seasons<S: Storage>(
         .iter()
         .map(|s| SeasonSummary {
             year: s.year,
-            locked: now >= s.locks_at,
-            locks_at: s.locks_at,
+            locked: now >= locks.of(s),
+            locks_at: locks.of(s),
             practice: s.practice,
             draft: s.draft,
         })
@@ -382,7 +387,8 @@ async fn standings_reply<S: Storage>(
     let users = storage.users().await?;
     // No rows until the lock: a figure built from picks still being entered
     // shows how far along each player is and what they have staked.
-    let ranked = if now >= season.locks_at { ranked_standings(&season, &data, &users) } else { Vec::new() };
+    let locks = locks_for(storage, identity, email_key).await?;
+    let ranked = if now >= locks.of(&season) { ranked_standings(&season, &data, &users) } else { Vec::new() };
     Ok(Reply::json(
         200,
         &serde_json::json!({
@@ -477,9 +483,15 @@ fn by_season(all: Archive) -> HashMap<SeasonId, Archive> {
 /// Final standings of every locked, non-practice season whose games all have
 /// results, as all-time stats. Computed per request, reading only those
 /// seasons' rows.
-async fn history_reply<S: Storage>(storage: &S, now: DateTime<Utc>) -> Result<Reply, S::Error> {
+async fn history_reply<S: Storage>(
+    storage: &S,
+    identity: Identity<'_>,
+    email_key: &[u8],
+    now: DateTime<Utc>,
+) -> Result<Reply, S::Error> {
+    let locks = locks_for(storage, identity, email_key).await?;
     let mut seasons = storage.seasons().await?;
-    seasons.retain(|s| !s.practice && !s.draft && now >= s.locks_at);
+    seasons.retain(|s| !s.practice && !s.draft && now >= locks.of(s));
     let users = storage.users().await?;
     let ids: Vec<_> = seasons.iter().map(|s| s.id).collect();
     let mut data = by_season(storage.archive(&ids).await?);
@@ -649,7 +661,7 @@ async fn picks<S: Storage>(
         return Ok(Reply::error(404, "no such season"));
     };
     let me = caller(storage, identity, email_key).await?.map(|u| u.id);
-    let locked = now >= season.locks_at;
+    let locked = now >= locks_for_user(storage, me).await?.of(&season);
     // Before the lock only the caller's own rows are shown, so only they are read.
     let (all, all_ranks) = match me {
         _ if locked => (storage.picks_for_season(season.id).await?, storage.playoff_ranks_for_season(season.id).await?),
@@ -680,6 +692,28 @@ async fn picks<S: Storage>(
             "year": season.year, "locked": locked, "version": version, "playoff_done": playoff_done, "players": players,
         }),
     ))
+}
+
+/// Each season's lock as one caller sees it: the season's own, or the
+/// caller's personal deadline when that is later. Everything the caller is
+/// shown or may change before "the lock" is decided by this, so a player with
+/// extra time sees the season exactly as it was while open.
+struct Locks(Vec<PickDeadline>);
+
+impl Locks {
+    fn of(&self, season: &Season) -> DateTime<Utc> {
+        self.0.iter().filter(|d| d.season_id == season.id).fold(season.locks_at, |lock, d| lock.max(d.deadline_at))
+    }
+}
+
+async fn locks_for_user<S: Storage>(storage: &S, user: Option<UserId>) -> Result<Locks, S::Error> {
+    let Some(user) = user else { return Ok(Locks(Vec::new())) };
+    Ok(Locks(storage.pick_deadlines().await?.into_iter().filter(|d| d.user_id == user).collect()))
+}
+
+async fn locks_for<S: Storage>(storage: &S, identity: Identity<'_>, email_key: &[u8]) -> Result<Locks, S::Error> {
+    let me = caller(storage, identity, email_key).await?.map(|u| u.id);
+    locks_for_user(storage, me).await
 }
 
 async fn playoff_done<S: Storage>(storage: &S, season: SeasonId, user: UserId) -> Result<bool, S::Error> {
@@ -759,7 +793,7 @@ async fn put_picks<S: Storage>(
     let Some(season) = season_for(storage, year, req.identity, email_key).await? else {
         return Ok(Reply::error(404, "no such season"));
     };
-    if now >= season.locks_at {
+    if now >= locks_for_user(storage, Some(user.id)).await?.of(&season) {
         return Ok(Reply::error(409, "picks are locked"));
     }
     let Ok(body) = serde_json::from_slice::<PicksBody>(req.body) else {
@@ -890,6 +924,67 @@ async fn require_admin_or_automation<S: Storage>(
         return Ok(Ok(()));
     }
     Ok(require_admin(storage, req.identity, email_key).await?.map(|_| ()))
+}
+
+async fn list_deadlines<S: Storage>(storage: &S, year: &str, req: &Request<'_>, email_key: &[u8]) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let Some(season) = season_by_year(storage, year).await? else {
+        return Ok(Reply::error(404, "no such season"));
+    };
+    let deadlines: Vec<_> = storage.pick_deadlines().await?.into_iter().filter(|d| d.season_id == season.id).collect();
+    Ok(Reply::json(200, &serde_json::json!({ "deadlines": deadlines })))
+}
+
+#[derive(Deserialize)]
+struct DeadlineBody {
+    deadline_at: DateTime<Utc>,
+}
+
+/// Give a player until `deadline_at` to save picks, though the season has locked.
+async fn set_deadline<S: Storage>(
+    storage: &S,
+    year: &str,
+    user: &str,
+    req: &Request<'_>,
+    email_key: &[u8],
+) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let Some(season) = season_by_year(storage, year).await? else {
+        return Ok(Reply::error(404, "no such season"));
+    };
+    let user = UserId(user.parse().unwrap_or(-1));
+    if !storage.users().await?.iter().any(|u| u.id == user) {
+        return Ok(Reply::error(404, "no such player"));
+    }
+    let Ok(DeadlineBody { deadline_at }) = serde_json::from_slice(req.body) else {
+        return Ok(Reply::error(400, "body must be {\"deadline_at\": an RFC 3339 time}"));
+    };
+    if deadline_at <= season.locks_at {
+        return Ok(Reply::error(422, "the deadline must be after the season's lock"));
+    }
+    storage.set_pick_deadline(season.id, user, deadline_at).await?;
+    Ok(Reply::json(200, &serde_json::json!({ "user_id": user, "deadline_at": deadline_at })))
+}
+
+async fn remove_deadline<S: Storage>(
+    storage: &S,
+    year: &str,
+    user: &str,
+    req: &Request<'_>,
+    email_key: &[u8],
+) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let Some(season) = season_by_year(storage, year).await? else {
+        return Ok(Reply::error(404, "no such season"));
+    };
+    let removed = storage.remove_pick_deadline(season.id, UserId(user.parse().unwrap_or(-1))).await?;
+    Ok(if removed { Reply::json(200, &serde_json::json!({})) } else { Reply::error(404, "no such deadline") })
 }
 
 /// Check or store a season document for `year`; a stored one is a draft.
@@ -1088,6 +1183,7 @@ mod tests {
         ranks: RefCell<Vec<PlayoffRank>>,
         status: RefCell<Vec<PlayoffStatus>>,
         requests: RefCell<Vec<(UserId, FeatureRequest)>>,
+        deadlines: RefCell<Vec<PickDeadline>>,
         results: RefCell<Vec<GameResult>>,
         format: PlayoffFormat,
         /// Bracket games, their slots and teams, on top of the two bowls.
@@ -1194,6 +1290,7 @@ mod tests {
             generation: Cell::new(1),
             status: RefCell::new(vec![]),
             requests: RefCell::new(vec![]),
+            deadlines: RefCell::new(vec![]),
             versions: RefCell::new([(2, "v0".to_string())].into()),
         }
     }
@@ -1362,6 +1459,21 @@ mod tests {
             let Some((_, r)) = all.iter_mut().find(|(_, r)| r.id == id) else { return Ok(false) };
             r.ingested_at.get_or_insert(at.to_rfc3339());
             Ok(true)
+        }
+        async fn pick_deadlines(&self) -> Result<Vec<PickDeadline>, ()> {
+            Ok(self.deadlines.borrow().clone())
+        }
+        async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<(), ()> {
+            let mut all = self.deadlines.borrow_mut();
+            all.retain(|d| d.user_id != user);
+            all.push(PickDeadline { season_id: season, user_id: user, deadline_at: at });
+            Ok(())
+        }
+        async fn remove_pick_deadline(&self, _: SeasonId, user: UserId) -> Result<bool, ()> {
+            let mut all = self.deadlines.borrow_mut();
+            let before = all.len();
+            all.retain(|d| d.user_id != user);
+            Ok(all.len() < before)
         }
         async fn record_result(&self, _: SeasonId, result: GameResult) -> Result<u64, ()> {
             let mut all = self.results.borrow_mut();
@@ -1952,5 +2064,49 @@ mod tests {
         assert_eq!(listed(BOT, "/api/admin/requests/new"), [row("two", true)]);
         let (_, mine) = get(&fake, "/api/requests", Some(BO));
         assert_eq!(mine["requests"][1]["ingested_at"], first.unwrap());
+    }
+
+    #[test]
+    fn a_personal_deadline_reopens_picks_for_that_player_only() {
+        let fake = pool();
+        let entry = r#"{"picks":[{"game_id":1,"slot_id":11,"confidence":2},{"game_id":2,"slot_id":20,"confidence":1}]}"#;
+        let (picks, deadlines) = ("/api/seasons/2023/picks", "/api/admin/seasons/2023/pick-deadlines");
+        let bo = format!("{deadlines}/2");
+        let until = |t: &str| serde_json::json!({ "deadline_at": t }).to_string();
+        let put = |who: Identity, path: &str, t: &str| send(&fake, "PUT", path, who, &until(t)).0;
+
+        assert_eq!(put(Some(BO).into(), &bo, "2024-01-03T00:00:00Z"), 403);
+        assert_eq!(put(None.into(), &bo, "2024-01-03T00:00:00Z"), 401);
+        assert_eq!(put(Some(ANN).into(), &bo, "2024-01-01T00:00:00Z"), 422);
+        assert_eq!(put(Some(ANN).into(), &format!("{deadlines}/9"), "2024-01-03T00:00:00Z"), 404);
+        assert_eq!(get(&fake, deadlines, Some(BO)).0, 403);
+        assert!(fake.deadlines.borrow().is_empty());
+
+        assert_eq!(put(Some(ANN).into(), &bo, "2024-01-03T00:00:00Z"), 200);
+        assert_eq!(put(BOT, &bo, "2024-01-03T00:00:00Z"), 200);
+        assert_eq!(get(&fake, deadlines, BOT).1["deadlines"][0]["deadline_at"], "2024-01-03T00:00:00Z");
+
+        // Past the season lock, the late player sees and saves the season as if it were open.
+        let at = |who: Option<&str>, path: &str| send_at(&fake, LOCKED, "GET", path, who, "").1;
+        let names = |body: &serde_json::Value| body["players"].as_array().unwrap().iter().map(|p| p["display_name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(send_at(&fake, LOCKED, "PUT", picks, Some(BO), entry).0, 200);
+        assert_eq!(send_at(&fake, LOCKED, "PUT", picks, Some(ANN), entry).0, 409);
+        let late = at(Some(BO), picks);
+        assert_eq!(late["locked"], false);
+        assert_eq!(names(&late), ["Bo"]);
+        assert_eq!(at(Some(BO), "/api/seasons/2023/standings")["standings"], serde_json::json!([]));
+        assert_eq!(at(Some(BO), "/api/seasons")["seasons"][0]["locks_at"], "2024-01-03T00:00:00Z");
+        assert_eq!(at(Some(BO), "/api/seasons")["seasons"][0]["locked"], false);
+        let other = at(Some(ANN), picks);
+        assert_eq!(other["locked"], true);
+        assert_eq!(names(&other), ["Bo"]);
+        assert_eq!(at(Some(ANN), "/api/seasons")["seasons"][0]["locked"], true);
+        assert_ne!(at(Some(ANN), "/api/seasons/2023/standings")["standings"], serde_json::json!([]));
+        assert_eq!(send_at(&fake, "2024-01-03T00:00:00Z", "PUT", picks, Some(BO), entry).0, 409);
+
+        assert_eq!(send(&fake, "DELETE", &bo, Some(BO), "").0, 403);
+        assert_eq!(send(&fake, "DELETE", &bo, BOT, "").0, 200);
+        assert_eq!(send(&fake, "DELETE", &bo, BOT, "").0, 404);
+        assert_eq!(send_at(&fake, LOCKED, "PUT", picks, Some(BO), entry).0, 409);
     }
 }

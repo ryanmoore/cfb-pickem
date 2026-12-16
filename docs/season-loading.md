@@ -94,13 +94,23 @@ The Worker treats a token as the automation only when its client id equals the
 `AUTOMATION_CLIENT_ID` secret (`wrangler secret put AUTOMATION_CLIENT_ID`); with it
 unset, or for any other service token, the caller is anonymous.
 
-The automation can apply, replace, dry-run and delete drafts, and read draft
-seasons on the read routes to check the result. It cannot publish, record
+The automation can apply, replace, dry-run and delete drafts, manage personal
+pick deadlines (section 6), and read draft seasons on the read routes to check the result. It cannot publish, record
 results or save picks (all 403), and it is not a player: `/api/me` reports it
 as not signed in and it appears in no standings or progress. Locally, set
 `PICKEM_DEV_AUTOMATION=1` on the devserver to make every request the automation.
 
-## 6. Cutting the document to a later start date
+## 6. Late deadlines
+
+An admin or the automation can give one player until a later time to pick in a
+season that has locked: `GET /api/admin/seasons/{year}/pick-deadlines`, and
+`PUT` or `DELETE` on `.../pick-deadlines/{user_id}` (`PUT` takes
+`{"deadline_at": RFC 3339}`, which must be after the season's lock). Until
+that time every response to that player treats the season as still open: no
+one else's picks, empty standings, their deadline shown as the lock, and every
+game editable, kickoff or not. Everyone else still sees it locked.
+
+## 7. Cutting the document to a later start date
 
 Regenerate with `--from`, or delete the earlier games by hand, then the
 `teams` and `new_*` entries the dry run says nothing uses; rewire any bracket
