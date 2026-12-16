@@ -3,12 +3,16 @@
 
 mod backup;
 mod d1;
+mod feed;
 mod identity;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
 use pickem_core::api::{route, Identity, Reply, Request as ApiRequest};
+use pickem_core::results_feed::{refresh, Trigger};
 use worker::{
-    console_error, event, Context, Date, Env, Headers, Request, Response, Result, ScheduleContext,
+    console_error, console_log, event, Context, Date, Env, Headers, Request, Response, Result, ScheduleContext,
     ScheduledEvent,
 };
 
@@ -23,6 +27,21 @@ fn json_response(reply: Reply) -> Result<Response> {
     Ok(Response::from_bytes(reply.body.into_bytes())?
         .with_headers(headers)
         .with_status(reply.status))
+}
+
+/// The cron trigger in wrangler.toml that polls for results; any other is the backup's.
+const RESULTS_CRON: &str = "*/15 * * * *";
+
+/// The results feed, or none while its URL or key secret is unset, which turns
+/// the scheduled polls and the refresh button into no-ops. Said once per isolate.
+fn results_feed(env: &Env) -> Option<feed::HttpFeed> {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let secret = |name| env.secret(name).ok().map(|s| s.to_string());
+    let feed = secret("RESULTS_FEED_URL").zip(secret("RESULTS_FEED_KEY")).map(|(base, key)| feed::HttpFeed { base, key });
+    if feed.is_none() && !SAID.swap(true, Ordering::Relaxed) {
+        console_log!("RESULTS_FEED_URL or RESULTS_FEED_KEY is not set; results are not fetched");
+    }
+    feed
 }
 
 /// Only `/login` and `/api/*` reach the Worker; everything else is served by
@@ -67,7 +86,8 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
         host: host.as_deref(),
         body: &body,
     };
-    match route(&storage, &api_req, key.as_bytes(), now).await {
+    let feed = results_feed(&env);
+    match route(&storage, feed.as_ref(), &api_req, key.as_bytes(), now).await {
         Ok(reply) => json_response(reply),
         Err(e) => {
             console_error!("storage error: {e}");
@@ -79,9 +99,27 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
 /// A failed backup panics so the invocation shows as failed in the dashboard;
 /// returning normally would make a lapsed backup look like a successful one.
 #[event(scheduled)]
-async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    if event.cron() == RESULTS_CRON {
+        poll_results(&env).await;
+        return;
+    }
     if let Err(e) = backup::run(&env, now()).await {
         console_error!("backup failed: {e}");
         panic!("backup failed: {e}");
+    }
+}
+
+/// Reads D1 and calls the feed only when a game is due; a failure is logged and the
+/// next run carries on from what is stored.
+async fn poll_results(env: &Env) {
+    let (Some(feed), Ok(db)) = (results_feed(env), env.d1("DB")) else { return };
+    match refresh(&d1::D1Storage(db), &feed, Trigger::Schedule, now()).await {
+        Ok(outcome) => {
+            if let Some(failure) = outcome.failure {
+                console_error!("results feed failed: {failure}");
+            }
+        }
+        Err(e) => console_error!("results poll failed: {e}"),
     }
 }

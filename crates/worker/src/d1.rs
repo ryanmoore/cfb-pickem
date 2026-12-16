@@ -6,7 +6,7 @@
 use chrono::{DateTime, Utc};
 use pickem_core::sql;
 use pickem_core::{
-    Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
+    Archive, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
     SlotSource, Storage, Team, TeamId, TeamSeason, TeamSeasonId, User, UserId, SeasonDoc,
 };
 use serde::de::DeserializeOwned;
@@ -18,6 +18,11 @@ pub struct D1Storage(pub D1Database);
 
 fn num(n: i64) -> JsValue {
     JsValue::from_f64(n as f64)
+}
+
+/// SQL NULL for none; `JsValue::from(None)` is `undefined`, which D1 refuses.
+fn opt(n: Option<u32>) -> JsValue {
+    n.map_or(JsValue::NULL, |n| num(n.into()))
 }
 
 #[derive(Deserialize)]
@@ -117,6 +122,22 @@ struct ResultRow {
     game_id: i64,
     winner_slot_id: i64,
     source: String,
+    slot0_score: Option<u32>,
+    slot1_score: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct FeedStateRow {
+    game_id: i64,
+    external_id: Option<i64>,
+    polls: u32,
+    polled_at: Option<String>,
+    flag: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CallsRow {
+    calls: u32,
 }
 
 #[derive(Deserialize)]
@@ -193,9 +214,10 @@ fn results(rows: Vec<ResultRow>) -> Vec<GameResult> {
             winner_slot_id: SlotId(r.winner_slot_id),
             source: match r.source.as_str() {
                 "manual" => ResultSource::Manual,
-                "cfbd" => ResultSource::Cfbd,
+                "feed" => ResultSource::Feed,
                 _ => ResultSource::Import,
             },
+            scores: r.slot0_score.zip(r.slot1_score).map(|(a, b)| [a, b]),
         })
         .collect()
 }
@@ -219,6 +241,11 @@ fn ranks(rows: Vec<RankRow>) -> Vec<PlayoffRank> {
 }
 
 impl D1Storage {
+    fn upsert_result(&self, r: &GameResult) -> Result<D1PreparedStatement> {
+        let args = [num(r.game_id.0), num(r.winner_slot_id.0), r.source.as_str().into(), opt(r.scores.map(|s| s[0])), opt(r.scores.map(|s| s[1]))];
+        self.0.prepare(sql::UPSERT_RESULT).bind(&args)
+    }
+
     async fn query<T: DeserializeOwned>(&self, sql: &str, args: &[JsValue]) -> Result<Vec<T>> {
         self.0.prepare(sql).bind(args)?.all().await?.results()
     }
@@ -416,9 +443,8 @@ impl Storage for D1Storage {
     }
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64> {
-        let upsert = [num(result.game_id.0), num(result.winner_slot_id.0), result.source.as_str().into()];
         self.batch_generation(vec![
-            self.0.prepare(sql::UPSERT_RESULT).bind(&upsert)?,
+            self.upsert_result(&result)?,
             self.0.prepare(sql::BUMP_GENERATION).bind(&[num(season.0)])?,
         ])
         .await?
@@ -432,5 +458,61 @@ impl Storage for D1Storage {
         ])
         .await?
         .ok_or_else(|| Error::RustError("season not found".into()))
+    }
+
+    async fn feed_seasons(&self, now: DateTime<Utc>, max_polls: u32) -> Result<Vec<Season>> {
+        let rows: Vec<SeasonRow> = self.query(sql::FEED_SEASONS, &[sql::stamp(now).into(), num(max_polls.into())]).await?;
+        rows.into_iter().map(SeasonRow::into_season).collect()
+    }
+
+    async fn feed_states(&self, season: SeasonId) -> Result<Vec<FeedState>> {
+        let rows: Vec<FeedStateRow> = self.query(sql::FEED_STATES, &[num(season.0)]).await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(FeedState {
+                    game_id: GameId(r.game_id),
+                    external_id: r.external_id,
+                    polls: r.polls,
+                    polled_at: r.polled_at.as_deref().map(time).transpose()?,
+                    flag: r.flag.as_deref().and_then(FeedFlag::from_stored),
+                })
+            })
+            .collect()
+    }
+
+    async fn reserve_feed_call(&self, month: &str, now: DateTime<Utc>, limit: u32, not_after: DateTime<Utc>) -> Result<bool> {
+        let args = [month.into(), sql::stamp(now).into(), num(limit.into()), sql::stamp(not_after).into()];
+        let rows: Vec<CallsRow> = self.query(sql::RESERVE_FEED_CALL, &args).await?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn feed_calls(&self, month: &str) -> Result<u32> {
+        let rows: Vec<CallsRow> = self.query(sql::FEED_CALLS, &[month.into()]).await?;
+        Ok(rows.first().map_or(0, |r| r.calls))
+    }
+
+    async fn apply_feed(&self, season: SeasonId, updates: &[FeedUpdate]) -> Result<()> {
+        let mut statements = Vec::new();
+        for u in updates {
+            if let Some(result) = &u.result {
+                statements.push(self.upsert_result(result)?);
+            }
+            let s = &u.state;
+            let args = [
+                num(s.game_id.0),
+                num(s.polls.into()),
+                s.polled_at.map_or(JsValue::NULL, |t| sql::stamp(t).into()),
+                s.flag.map_or(JsValue::NULL, |f| f.as_str().into()),
+                s.external_id.map_or(JsValue::NULL, num),
+            ];
+            statements.push(self.0.prepare(sql::SET_FEED_STATE).bind(&args)?);
+        }
+        if updates.iter().any(|u| u.result.is_some()) {
+            statements.push(self.0.prepare(sql::BUMP_GENERATION).bind(&[num(season.0)])?);
+        }
+        if statements.is_empty() {
+            return Ok(());
+        }
+        self.0.batch(statements).await.map(drop)
     }
 }

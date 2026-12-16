@@ -256,6 +256,7 @@ mod tests {
             game_id: GameId(game),
             winner_slot_id: SlotId(slot),
             source: crate::model::ResultSource::Manual,
+            scores: None,
         }
     }
 

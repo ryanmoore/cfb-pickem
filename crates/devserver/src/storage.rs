@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use pickem_core::sql;
 use pickem_core::{
-    email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
+    email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
     SlotSource, SeasonDoc, Storage, Team, TeamId, TeamSeasonId, User, UserId,
 };
 use rusqlite::types::{Type, Value};
@@ -269,8 +269,7 @@ impl Storage for SqliteStorage {
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error> {
         let tx = self.conn.unchecked_transaction()?;
-        let args = params![result.game_id.0, result.winner_slot_id.0, result.source.as_str()];
-        tx.execute(sql::UPSERT_RESULT, args)?;
+        upsert_result(&tx, &result)?;
         let generation = bump_generation(&tx, season)?;
         tx.commit()?;
         Ok(generation)
@@ -282,6 +281,49 @@ impl Storage for SqliteStorage {
         let generation = bump_generation(&tx, season)?;
         tx.commit()?;
         Ok(generation)
+    }
+
+    async fn feed_seasons(&self, now: DateTime<Utc>, max_polls: u32) -> Result<Vec<Season>, Self::Error> {
+        self.conn.prepare(sql::FEED_SEASONS)?.query_map(params![sql::stamp(now), max_polls], season_row)?.collect()
+    }
+
+    async fn feed_states(&self, season: SeasonId) -> Result<Vec<FeedState>, Self::Error> {
+        self.conn
+            .prepare(sql::FEED_STATES)?
+            .query_map([season.0], |r| {
+                Ok(FeedState {
+                    game_id: GameId(r.get(0)?),
+                    external_id: r.get(1)?,
+                    polls: r.get(2)?,
+                    polled_at: r.get::<_, Option<String>>(3)?.map(|_| timestamp(r, 3)).transpose()?,
+                    flag: r.get::<_, Option<String>>(4)?.as_deref().and_then(FeedFlag::from_stored),
+                })
+            })?
+            .collect()
+    }
+
+    async fn reserve_feed_call(&self, month: &str, now: DateTime<Utc>, limit: u32, not_after: DateTime<Utc>) -> Result<bool, Self::Error> {
+        let args = params![month, sql::stamp(now), limit, sql::stamp(not_after)];
+        Ok(self.conn.query_row(sql::RESERVE_FEED_CALL, args, |_| Ok(())).optional()?.is_some())
+    }
+
+    async fn feed_calls(&self, month: &str) -> Result<u32, Self::Error> {
+        Ok(self.conn.query_row(sql::FEED_CALLS, [month], |r| r.get(0)).optional()?.unwrap_or(0))
+    }
+
+    async fn apply_feed(&self, season: SeasonId, updates: &[FeedUpdate]) -> Result<(), Self::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        for u in updates {
+            if let Some(result) = &u.result {
+                upsert_result(&tx, result)?;
+            }
+            let s = &u.state;
+            tx.execute(sql::SET_FEED_STATE, params![s.game_id.0, s.polls, s.polled_at.map(sql::stamp), s.flag.map(FeedFlag::as_str), s.external_id])?;
+        }
+        if updates.iter().any(|u| u.result.is_some()) {
+            bump_generation(&tx, season)?;
+        }
+        tx.commit()
     }
 }
 
@@ -331,10 +373,15 @@ fn result_row(r: &Row) -> rusqlite::Result<GameResult> {
         winner_slot_id: SlotId(r.get(1)?),
         source: match r.get::<_, String>(2)?.as_str() {
             "manual" => ResultSource::Manual,
-            "cfbd" => ResultSource::Cfbd,
+            "feed" => ResultSource::Feed,
             _ => ResultSource::Import,
         },
+        scores: r.get::<_, Option<u32>>(3)?.zip(r.get::<_, Option<u32>>(4)?).map(|(a, b)| [a, b]),
     })
+}
+
+fn upsert_result(tx: &rusqlite::Transaction, r: &GameResult) -> rusqlite::Result<usize> {
+    tx.execute(sql::UPSERT_RESULT, params![r.game_id.0, r.winner_slot_id.0, r.source.as_str(), r.scores.map(|s| s[0]), r.scores.map(|s| s[1])])
 }
 
 fn pick_row(r: &Row) -> rusqlite::Result<Pick> {

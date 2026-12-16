@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, fetchGames, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, clearResult, recordResult, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type LoadSummary, type Season } from "./api";
+import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, fetchFeed, fetchGames, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, clearResult, recordResult, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type FeedGameState, type LoadSummary, type Season } from "./api";
 import { documentYear, localInput } from "./admin";
 import { Cells } from "./picks/Cells";
 import { toGames } from "./picks/model";
@@ -196,6 +196,19 @@ function Deadlines() {
   );
 }
 
+const FLAGS = {
+  unmapped: "Feed: its finished game has other teams",
+  disagrees: "Feed: it names the other winner; the recorded result stands",
+  ambiguous: "Feed: no single match for its id; set it by hand",
+};
+
+/** What the results feed has done about a game: a flag first, then a missing id, then where its polling stands. */
+function feedNote(f: FeedGameState | undefined, decided: boolean) {
+  if (!f) return null;
+  const text = f.flag ? FLAGS[f.flag] : !f.has_id ? "no feed id" : decided ? null : f.next_poll_at ? "waiting for the feed" : "the feed gave up";
+  return text && <small className={"feednote" + (f.flag ? " flag" : "")}>{text}</small>;
+}
+
 /** Record or clear each game's winner; games that have kicked off without a result come first. A tap only stages a change, which Save applies. */
 function Results() {
   const qc = useQueryClient();
@@ -207,6 +220,9 @@ function Results() {
   const published = seasons?.filter((s) => !s.draft);
   const year = chosen ?? published?.[0]?.year;
   const api = useQuery({ queryKey: ["games", year], queryFn: () => fetchGames(year!), enabled: year !== undefined });
+  // A failed feed read only drops the notes; the games still list.
+  const feed = useQuery({ queryKey: ["admin-feed", year], queryFn: () => fetchFeed(year!), enabled: year !== undefined });
+  const feedOf = new Map(feed.data?.games.map((f) => [f.game_id, f]));
   const save = async () => {
     if (!pending) return;
     setBusy(true);
@@ -238,6 +254,11 @@ function Results() {
             </select>
           </label>
           {failure && <PanelError error={failure} />}
+          {feed.data && (
+            <p className="feedline">
+              Feed calls this month: {feed.data.calls} of {feed.data.limit}. Feed ids: {feed.data.games.filter((f) => f.has_id).length} of {feed.data.games.length} games.
+            </p>
+          )}
           <ul className="results">
             {games.map((g) => {
               const mine = pending?.game === g.id ? pending : null;
@@ -257,6 +278,7 @@ function Results() {
                       </span>
                     )}
                   />
+                  {feedNote(feedOf.get(g.id), g.winner !== undefined)}
                   {g.winner !== undefined && !staged && (mine ? (
                     <span className="confirm clear">
                       Clear this result?

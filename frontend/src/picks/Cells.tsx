@@ -29,6 +29,7 @@ function Chip({ slot, lite, on, off, result, onPick }: { slot: Slot; lite?: bool
       <Marker team={slot.look} />
       <span className="nm">{slot.label}</span>
       {sub && <span className="rec">{sub}</span>}
+      {slot.score !== undefined && <b className="sc" aria-label={`${slot.score} points`}>{slot.score}</b>}
     </Tag>
   );
 }

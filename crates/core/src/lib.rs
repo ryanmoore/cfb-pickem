@@ -7,8 +7,10 @@
 pub mod access;
 pub mod api;
 pub mod bracket;
+pub mod cfbd;
 pub mod history;
 pub mod model;
+pub mod results_feed;
 pub mod scoring;
 pub mod season_doc;
 pub mod sigv4;

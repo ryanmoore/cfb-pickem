@@ -4,7 +4,7 @@ import { byDay, gameSides, gameState, livePicks, placeBlock, playoffBoard, type 
 
 const game = (id: number, kickoff_at: string, winner_slot_id: number | null = null): ApiGame => ({
   id, name: `G${id}`, kickoff_at, fixed_wager: null, winner_slot_id,
-  slots: [{ id: id * 10, team_season_id: 1, team: null, winner_of: null, seed: null }, { id: id * 10 + 1, team_season_id: 2, team: null, winner_of: null, seed: null }],
+  slots: [{ id: id * 10, team_season_id: 1, team: null, winner_of: null, seed: null, score: null }, { id: id * 10 + 1, team_season_id: 2, team: null, winner_of: null, seed: null, score: null }],
 });
 const now = Date.parse("2030-12-20T12:00:00Z");
 

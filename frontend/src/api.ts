@@ -58,6 +58,8 @@ export type ApiSlot = {
   team: (TeamLook & { name: string; rank: number | null; record: string | null }) | null;
   winner_of: number | null;
   seed: number | null;
+  /** Final points, once a results feed has supplied them. */
+  score: number | null;
 };
 
 export type ApiGame = {
@@ -225,6 +227,11 @@ export const ingestRequest = (id: number) => send<unknown>("POST", `/api/admin/r
 
 export const recordResult = (year: number, game: number, winner_slot_id: number) =>
   send<unknown>("POST", `/api/admin/seasons/${year}/games/${game}/result`, { winner_slot_id });
+/** What the feed made of a game: when it next polls (null once it has given up) and anything it flagged for a person. */
+export type FeedGameState = { game_id: number; has_id: boolean; next_poll_at: string | null; flag: "unmapped" | "disagrees" | "ambiguous" | null };
+export const fetchFeed = (year: number) => get<{ calls: number; limit: number; games: FeedGameState[] }>(`/api/admin/seasons/${year}/feed`);
+/** Any signed-in player may ask the server to check for results; it calls out only when a game awaits one and not too often. */
+export const refreshResults = () => send<{ called: boolean; failed: boolean }>("POST", "/api/feed/refresh", {});
 export const clearResult = (year: number, game: number) => send<unknown>("DELETE", `/api/admin/seasons/${year}/games/${game}/result`);
 
 /** A player's own pick deadline for a season, later than the season's lock; admins and the automation only. */

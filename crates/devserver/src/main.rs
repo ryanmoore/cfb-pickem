@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use pickem_core::season_doc::{load_season, LoadError, SeasonDoc};
 use pickem_core::Storage;
 use pickem_devserver::draft::draft;
+use pickem_devserver::feed::FileFeed;
 use pickem_devserver::import::import;
 use pickem_devserver::serve::{dist_dir, now, serve, Config};
 use pickem_devserver::SqliteStorage;
@@ -19,7 +20,7 @@ const USAGE: &str = "usage:
   devserver draft-season <games.json> <db.sqlite3> [--from YYYY-MM-DD] [--teams teams.json]   (document on stdout)
   devserver apply-season <season.json> <db.sqlite3> [--dry-run]
 
-env: PICKEM_EMAIL_KEY (HMAC key for email digests), PICKEM_DEV_EMAIL (serve: sign every request in as this address), PICKEM_DEV_AUTOMATION (serve: act as the automation instead), PICKEM_BIND (serve: listen address, default 127.0.0.1), PICKEM_PORT (serve: default 8787)";
+env: PICKEM_EMAIL_KEY (HMAC key for email digests), PICKEM_DEV_EMAIL (serve: sign every request in as this address), PICKEM_DEV_AUTOMATION (serve: act as the automation instead), PICKEM_BIND (serve: listen address, default 127.0.0.1), PICKEM_PORT (serve: default 8787), PICKEM_FEED_FILE (serve: a saved results feed response that refresh reads instead of calling out)";
 
 fn email_key() -> Vec<u8> {
     env::var("PICKEM_EMAIL_KEY").unwrap_or_else(|_| "dev-email-key".into()).into_bytes()
@@ -85,6 +86,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 dev_automation: env::var_os("PICKEM_DEV_AUTOMATION").is_some(),
                 email_key: email_key(),
                 dist: dist_dir(),
+                feed: env::var_os("PICKEM_FEED_FILE").map(|p| FileFeed(PathBuf::from(p))),
             };
             let host = env::var("PICKEM_BIND").unwrap_or_else(|_| "127.0.0.1".into());
             let port = env::var("PICKEM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);

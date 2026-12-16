@@ -104,6 +104,36 @@ npx wrangler@4.152.0 secret put D1_EXPORT_TOKEN
 
 Losing `EMAIL_HASH_KEY` orphans every account (see `adr/0001`).
 
+### Results feed
+
+Game results and final scores come from CollegeFootballData's postseason `games`
+call. Set its base URL and API key as the Worker secrets `RESULTS_FEED_URL` and
+`RESULTS_FEED_KEY`. Secrets rather than `[vars]`, so the URL stays out of the repo
+and survives deploys:
+
+```sh
+npx wrangler@4.152.0 secret put RESULTS_FEED_URL
+npx wrangler@4.152.0 secret put RESULTS_FEED_KEY
+```
+
+Until both are set, the scheduled poll and the "Check for results" button do nothing
+and results are entered by hand on the Admin Results tab. Deploy in this order: the
+migration (`0014`, applied by the deploy workflow), then the secrets, then the cron
+(`*/15 * * * *` in `wrangler.toml`, which the same deploy installs, so the secrets can
+also be set after it).
+
+Every 15 minutes the Worker reads D1 and calls out only when a game that has kicked
+off has no result and is due: first at kickoff + 3h45m, then 30, 30 and 60 minutes
+after the previous poll, then it gives up (Admin shows it as waiting or given up). A
+signed-in player's button calls out whenever such a game has polls left, at most once per
+12 minutes. Calls are counted per UTC month and refused at 800 of the plan's 1,000
+(button presses at 600, so they can't starve the schedule); the Results tab shows the count.
+
+Each call also gives games with no feed id one: the single feed game between the same two
+FBS teams that starts within 36 hours of ours. A near miss or several candidates is
+flagged on the Results tab and left for a person. A feed result never replaces a manual
+one; a feed winner that differs from it is flagged and the manual result stands.
+
 ## 7. Load the archive
 
 From the repo root, with the legacy database at `$LEGACY`:
@@ -169,3 +199,4 @@ PICKEM_DEV_EMAIL=you@example.com cargo run -p pickem-devserver -- serve /tmp/pic
 ```
 
 Serves the API and `frontend/dist` on port 8787 (`PICKEM_PORT` changes it), signed in as that address.
+`PICKEM_FEED_FILE=games.json` makes the refresh button read a saved postseason `games` response instead of calling out.

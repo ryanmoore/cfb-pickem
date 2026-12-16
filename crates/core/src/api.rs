@@ -19,6 +19,7 @@ use crate::model::{
     SlotId, SlotSource, TeamSeason, TeamSeasonId, User, UserId,
 };
 use crate::season_doc::{load_season, LoadError, SeasonDoc};
+use crate::results_feed::{next_poll, refresh, SeasonData, ResultsFeed, Trigger, CALLS_PER_MONTH};
 use crate::scoring::{playoff_units, rank_ties, standings, validate_confidence_permutation, validate_ranking};
 use crate::storage::{Archive, Storage};
 
@@ -110,6 +111,8 @@ struct SlotView<'a> {
     team: Option<TeamView<'a>>,
     winner_of: Option<GameId>,
     seed: Option<u16>,
+    /// Final points, once a feed has supplied them.
+    score: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -242,8 +245,9 @@ fn csrf_guard(req: &Request) -> Option<Reply> {
 }
 
 /// Answer a request. `email_key` is the secret email digests are keyed with.
-pub async fn route<S: Storage>(
+pub async fn route<S: Storage, F: ResultsFeed>(
     storage: &S,
+    feed: Option<&F>,
     req: &Request<'_>,
     email_key: &[u8],
     now: DateTime<Utc>,
@@ -276,14 +280,16 @@ pub async fn route<S: Storage>(
         ("DELETE", ["api", "admin", "seasons", year, "pick-deadlines", user]) => remove_deadline(storage, year, user, req, key).await,
         ("POST", ["api", "admin", "seasons", year, "publish"]) => publish_draft(storage, year, req, key).await,
         ("DELETE", ["api", "admin", "seasons", year, "draft"]) => delete_draft(storage, year, req, key).await,
+        ("POST", ["api", "feed", "refresh"]) => refresh_results(storage, feed, identity, key, now).await,
+        ("GET", ["api", "admin", "seasons", year, "feed"]) => feed_progress(storage, year, req, key, now).await,
         ("GET", ["api", "requests"]) => my_requests(storage, identity, key).await,
         ("POST", ["api", "requests"]) => add_request(storage, req, key, now).await,
         ("GET", ["api", "admin", "requests"]) => all_requests(storage, false, req, key).await,
         ("GET", ["api", "admin", "requests", "new"]) => all_requests(storage, true, req, key).await,
         ("POST", ["api", "admin", "requests", id, "ingest"]) => ingest_request(storage, id, req, key, now).await,
-        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
+        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "feed", "refresh"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
         | (_, ["api", "admin", "requests"] | ["api", "admin", "requests", "new"] | ["api", "admin", "requests", _, "ingest"])
-        | (_, ["api", "admin", "seasons", _, "games", _, "result"])
+        | (_, ["api", "admin", "seasons", _, "games", _, "result"] | ["api", "admin", "seasons", _, "feed"])
         | (_, ["api", "admin", "seasons", _, "pick-deadlines"] | ["api", "admin", "seasons", _, "pick-deadlines", _])
         | (_, ["api", "admin", "seasons", _, "draft" | "publish"] | ["api", "admin", "seasons", _, "draft", "dry-run"]) => {
             Ok(Reply::error(405, "method not allowed"))
@@ -564,6 +570,7 @@ async fn games<S: Storage>(
 
     let event_names: HashMap<_, _> = events.iter().map(|e| (e.id, e.name.as_str())).collect();
     let winners: HashMap<_, _> = results.iter().map(|r| (r.game_id, r.winner_slot_id)).collect();
+    let scores: HashMap<_, _> = results.iter().filter_map(|r| Some((r.game_id, r.scores?))).collect();
     let view = |g: &Game| {
         let mut game_slots: Vec<&GameSlot> = slots.iter().filter(|s| s.game_id == g.id).collect();
         game_slots.sort_by_key(|s| s.slot_index);
@@ -593,6 +600,7 @@ async fn games<S: Storage>(
                             SlotSource::Team { .. } => None,
                         },
                         seed: s.seed,
+                        score: scores.get(&g.id).map(|points| points[usize::from(s.slot_index)]),
                     }
                 })
                 .collect(),
@@ -872,6 +880,47 @@ async fn put_picks<S: Storage>(
     }
 }
 
+/// Ask the feed for results if a game awaits one. Any player may; with no feed configured
+/// nothing happens. The answer says whether a call was made, and the client then rereads the games.
+async fn refresh_results<S: Storage, F: ResultsFeed>(
+    storage: &S,
+    feed: Option<&F>,
+    identity: Identity<'_>,
+    email_key: &[u8],
+    now: DateTime<Utc>,
+) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_user(storage, identity, email_key).await? {
+        return Ok(reply);
+    }
+    let outcome = match feed {
+        Some(feed) => refresh(storage, feed, Trigger::Request, now).await?,
+        None => Default::default(),
+    };
+    Ok(Reply::json(200, &serde_json::json!({ "called": outcome.called, "failed": outcome.failure.is_some() })))
+}
+
+/// The month's call count and, for each game, whether it has a feed id, when the feed next polls it
+/// (`null` once it has given up; meaningful while the game has no result) and what it flagged.
+async fn feed_progress<S: Storage>(storage: &S, year: &str, req: &Request<'_>, email_key: &[u8], now: DateTime<Utc>) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let Some(season) = season_by_year(storage, year).await? else {
+        return Ok(Reply::error(404, "no such season"));
+    };
+    let data = SeasonData::load(storage, season.id).await?;
+    let games: Vec<_> = data
+        .states
+        .iter()
+        .filter_map(|st| {
+            let game = data.games.iter().find(|g| g.id == st.game_id)?;
+            Some(serde_json::json!({ "game_id": st.game_id, "has_id": st.external_id.is_some(), "next_poll_at": next_poll(game.kickoff_at, st.polls, st.polled_at), "flag": st.flag }))
+        })
+        .collect();
+    let calls = storage.feed_calls(&now.format("%Y-%m").to_string()).await?;
+    Ok(Reply::json(200, &serde_json::json!({ "calls": calls, "limit": CALLS_PER_MONTH, "games": games })))
+}
+
 /// The signed-in admin, or the reply that turns the caller away.
 async fn require_admin<S: Storage>(
     storage: &S,
@@ -902,7 +951,7 @@ async fn record_result<S: Storage>(
     if !slots.iter().any(|s| s.id == body.winner_slot_id && s.game_id == game_id) {
         return Ok(Reply::error(422, "winner_slot_id is not a slot of this game"));
     }
-    let result = GameResult { game_id, winner_slot_id: body.winner_slot_id, source: ResultSource::Manual };
+    let result = GameResult { game_id, winner_slot_id: body.winner_slot_id, source: ResultSource::Manual, scores: None };
     let generation = storage.record_result(season.id, result).await?;
     Ok(Reply::json(200, &serde_json::json!({ "generation": generation })))
 }
@@ -1325,6 +1374,14 @@ mod tests {
         }
     }
 
+    struct NoFeed;
+
+    impl ResultsFeed for NoFeed {
+        async fn games(&self, _: u16) -> Result<Vec<crate::results_feed::FeedGame>, String> {
+            Err("no feed".into())
+        }
+    }
+
     impl Storage for Fake {
         type Error = ();
         async fn seasons(&self) -> Result<Vec<Season>, ()> {
@@ -1512,6 +1569,21 @@ mod tests {
             self.generation.set(self.generation.get() + 1);
             Ok(self.generation.get())
         }
+        async fn feed_seasons(&self, _: DateTime<Utc>, _: u32) -> Result<Vec<Season>, ()> {
+            Ok(vec![])
+        }
+        async fn feed_states(&self, _: SeasonId) -> Result<Vec<FeedState>, ()> {
+            Ok(vec![])
+        }
+        async fn reserve_feed_call(&self, _: &str, _: DateTime<Utc>, _: u32, _: DateTime<Utc>) -> Result<bool, ()> {
+            Ok(false)
+        }
+        async fn feed_calls(&self, _: &str) -> Result<u32, ()> {
+            Ok(0)
+        }
+        async fn apply_feed(&self, _: SeasonId, _: &[FeedUpdate]) -> Result<(), ()> {
+            Ok(())
+        }
         async fn clear_result(&self, _: SeasonId, game: GameId) -> Result<u64, ()> {
             self.results.borrow_mut().retain(|r| r.game_id != game);
             self.generation.set(self.generation.get() + 1);
@@ -1546,7 +1618,7 @@ mod tests {
             host: Some("pool.test"),
             body: body.as_bytes(),
         };
-        let r = block_on(route(fake, &req, KEY, now.parse().unwrap())).unwrap();
+        let r = block_on(route(fake, None::<&NoFeed>, &req, KEY, now.parse().unwrap())).unwrap();
         (r.status, serde_json::from_str(&r.body).unwrap())
     }
 
@@ -1586,7 +1658,7 @@ mod tests {
                 pick(3, 1, 11, 2), pick(3, 2, 20, 1),
                 pick(4, 1, 10, 1), pick(4, 2, 20, 5),
             ],
-            vec![GameResult { game_id: GameId(1), winner_slot_id: SlotId(10), source: ResultSource::Manual }],
+            vec![GameResult { game_id: GameId(1), winner_slot_id: SlotId(10), source: ResultSource::Manual, scores: None }],
         );
         let (status, body) = send_at(&fake, LOCKED, "GET", "/api/seasons/2023/standings", None, "");
         assert_eq!(status, 200);
@@ -1789,7 +1861,7 @@ mod tests {
                 host: Some("pool.test"),
                 body: br#"{"winner_slot_id":10}"#,
             };
-            block_on(route(&fake, &req, KEY, NOW.parse().unwrap())).unwrap().status
+            block_on(route(&fake, None::<&NoFeed>, &req, KEY, NOW.parse().unwrap())).unwrap().status
         };
         let json = Some("application/json; charset=utf-8");
         assert_eq!(attempt(Some("text/plain"), None), 415);

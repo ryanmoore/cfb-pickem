@@ -3,6 +3,7 @@
 use pickem_core::access::Subject;
 use pickem_core::api::{route, Identity, Request};
 use pickem_core::email_hash;
+use pickem_devserver::feed::FileFeed;
 use pickem_devserver::{create, SqliteStorage};
 use serde_json::{json, Value};
 
@@ -41,7 +42,7 @@ fn call(db: &SqliteStorage, method: &str, path: &str, who: Identity, body: &Valu
         body: body.as_bytes(),
     };
     let now = "2025-11-01T00:00:00Z".parse().unwrap();
-    let reply = pollster::block_on(route(db, &req, KEY, now))?;
+    let reply = pollster::block_on(route(db, None::<&FileFeed>, &req, KEY, now))?;
     Ok((reply.status, serde_json::from_str(&reply.body).unwrap()))
 }
 

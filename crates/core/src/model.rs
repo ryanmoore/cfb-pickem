@@ -228,13 +228,15 @@ pub struct GameResult {
     pub game_id: GameId,
     pub winner_slot_id: SlotId,
     pub source: ResultSource,
+    /// Final points, indexed by `GameSlot::slot_index`; only a feed supplies them.
+    pub scores: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultSource {
     Manual,
-    Cfbd,
+    Feed,
     Import,
 }
 
@@ -243,10 +245,55 @@ impl ResultSource {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Manual => "manual",
-            Self::Cfbd => "cfbd",
+            Self::Feed => "feed",
             Self::Import => "import",
         }
     }
+}
+
+/// What the results feed found in a game that needs a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedFlag {
+    /// A finished game whose teams are not this game's sides.
+    Unmapped,
+    /// The feed's winner differs from the manual result, which stands.
+    Disagrees,
+    /// No single feed game fits this game's teams and kickoff, so it has no feed id.
+    Ambiguous,
+}
+
+impl FeedFlag {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unmapped => "unmapped",
+            Self::Disagrees => "disagrees",
+            Self::Ambiguous => "ambiguous",
+        }
+    }
+
+    pub fn from_stored(s: &str) -> Option<Self> {
+        [Self::Unmapped, Self::Disagrees, Self::Ambiguous].into_iter().find(|f| f.as_str() == s)
+    }
+}
+
+/// Where the results feed has got with a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedState {
+    pub game_id: GameId,
+    /// The feed's id for the game, once known.
+    pub external_id: Option<i64>,
+    /// Polls made since kickoff.
+    pub polls: u32,
+    pub polled_at: Option<DateTime<Utc>>,
+    pub flag: Option<FeedFlag>,
+}
+
+/// A game's new feed state, and the result to store with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedUpdate {
+    pub state: FeedState,
+    pub result: Option<GameResult>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

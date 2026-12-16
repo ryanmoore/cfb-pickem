@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ApiGame, ApiSlot, PicksDoc, TeamLook } from "../api";
 
-export type Slot = { id: number; label: string; record?: string; look?: TeamLook };
+export type Slot = { id: number; label: string; record?: string; look?: TeamLook; score?: number };
 export type Game = {
   id: number;
   name: string;
@@ -52,6 +52,7 @@ export function toGames(api: ApiGame[]): Game[] {
       label: slotName(s, api),
       record: s.team?.record ?? undefined,
       look: s.team ?? undefined,
+      score: s.score ?? undefined,
     })),
   }));
 }

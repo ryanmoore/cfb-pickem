@@ -29,8 +29,8 @@ function api(size: number, byes: number): ApiPlayoff {
   }
   const slot = (s: Side, k: number): ApiSlot =>
     "team" in s
-      ? { id: k, team_season_id: 100 + s.team, team: null, winner_of: null, seed: s.team }
-      : { id: k, team_season_id: null, team: null, winner_of: s.winner, seed: null };
+      ? { id: k, team_season_id: 100 + s.team, team: null, winner_of: null, seed: s.team, score: null }
+      : { id: k, team_season_id: null, team: null, winner_of: s.winner, seed: null, score: null };
   const games: ApiGame[] = specs.map(({ id, round, sides }) => ({
     id,
     name: round === specs.at(-1)!.round ? "Championship" : "",

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use pickem_core::api::{route, Identity, Request};
+use pickem_devserver::feed::FileFeed;
 use pickem_devserver::create;
 use serde_json::{json, Value};
 
@@ -38,7 +39,7 @@ fn seed(specs: &[Spec]) -> pickem_devserver::SqliteStorage {
             c.execute("INSERT INTO game (id, season_id, event_id, kickoff_at, fixed_wager) VALUES (?, ?, ?, '2020-01-01T00:00:00Z', 1)", [game, season, game]).unwrap();
             c.execute("INSERT INTO game_slot (id, game_id, slot_index, team_season_id) VALUES (?, ?, 0, ?), (?, ?, 1, ?)", [slot - 1, game, season * 2 - 1, slot, game, season * 2]).unwrap();
             if s.decided {
-                c.execute("INSERT INTO game_result VALUES (?, ?, 'import', 't')", [game, slot - 1]).unwrap();
+                c.execute("INSERT INTO game_result (game_id, winner_slot_id, source, recorded_at) VALUES (?, ?, 'import', 't')", [game, slot - 1]).unwrap();
             }
             for (name, score) in s.scores {
                 c.execute("INSERT OR IGNORE INTO app_user (display_name, created_at) SELECT ?1, 't' WHERE NOT EXISTS (SELECT 1 FROM app_user WHERE display_name = ?1)", [name]).unwrap();
@@ -52,7 +53,7 @@ fn seed(specs: &[Spec]) -> pickem_devserver::SqliteStorage {
 
 fn get(storage: &pickem_devserver::SqliteStorage, path: &str) -> Value {
     let req = Request { method: "GET", path, identity: Identity::Anonymous, content_type: None, origin: None, host: None, body: b"" };
-    serde_json::from_str(&pollster::block_on(route(storage, &req, b"k", NOW.parse().unwrap())).unwrap().body).unwrap()
+    serde_json::from_str(&pollster::block_on(route(storage, None::<&FileFeed>, &req, b"k", NOW.parse().unwrap())).unwrap().body).unwrap()
 }
 
 #[test]

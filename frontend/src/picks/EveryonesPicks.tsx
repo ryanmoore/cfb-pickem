@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type CSSProperties } from "react";
-import { fetchGames, fetchPicks, fetchStandings, type ApiGame, type ApiTeam, type Standing } from "../api";
+import { fetchGames, fetchMe, fetchPicks, fetchStandings, refreshResults, type ApiGame, type ApiTeam, type Standing } from "../api";
 import { fmt, PanelError, Skeleton, TeamTag } from "../ui";
 import { ordinal } from "../YourSeasons";
 import { byDay, byPoints, gameSides, gameState, livePicks, maxPoints, placeBlock, playoffBoard, teamRows, type GameState, type Players, type Row } from "./everyone";
@@ -45,7 +45,7 @@ function Tile({ game, games, state, players, max }: { game: ApiGame; games: ApiG
         const name = slotName(slot, games);
         return (
           <div key={slot.id} className={`ep-side ${i ? "b" : "a"} ${status}`}>
-            <h4 className="ep-th" title={name}>{status === "won" && "✓ "}<TeamTag team={slot.team}>{name}</TeamTag>{slot.team?.mascot && <span className="mc"> {slot.team.mascot}</span>}</h4>
+            <h4 className="ep-th" title={name}>{status === "won" && "✓ "}<TeamTag team={slot.team}>{name}</TeamTag>{slot.team?.mascot && <span className="mc"> {slot.team.mascot}</span>}{slot.score !== null && <b className="sc">{slot.score}</b>}</h4>
             <small className="ep-sub">
               {slot.team?.record && `${slot.team.record} · `}{rows.length} {rows.length === 1 ? "pick" : "picks"} · {total} pts
             </small>
@@ -167,6 +167,21 @@ function YourPlace({ year, games, players }: { year: number; games: ApiGame[]; p
   );
 }
 
+/** Asks the server to check for results, which it does only when a game awaits one and not too often; then rereads what changed. */
+function RefreshButton() {
+  const qc = useQueryClient();
+  const { data: me } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const [busy, setBusy] = useState(false);
+  if (!me?.signed_in || !me.known) return null;
+  const press = async () => {
+    setBusy(true);
+    await refreshResults().catch(() => null);
+    await Promise.all(["games", "standings", "picks"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+    setBusy(false);
+  };
+  return <button type="button" className="refresh" disabled={busy} onClick={press}>{busy ? "Checking…" : "Check for results"}</button>;
+}
+
 /** Every player's picks once the season has locked: games underway, up next, the playoff teams, then decided games. */
 export function EveryonesPicks({ year }: { year: number }) {
   const [daysOpen, setDaysOpen] = useState(false);
@@ -190,7 +205,7 @@ export function EveryonesPicks({ year }: { year: number }) {
   const section = (state: GameState, title: string) =>
     sections[state].length > 0 && (
       <section className="ep-sec" id={state}>
-        <h3 className="groupt">{title} <span className="pill">{sections[state].length}</span></h3>
+        <h3 className="groupt">{title} <span className="pill">{sections[state].length}</span>{state === "live" && <RefreshButton />}</h3>
         <div className="ep-games">
           {sections[state].map((g) => <Tile key={g.id} game={g} games={all} state={state} players={players} max={max} />)}
         </div>

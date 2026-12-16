@@ -29,7 +29,7 @@ pub const ARCHIVE_SLOTS: &str = "SELECT s.id, s.game_id, s.slot_index, s.team_se
      FROM game_slot s JOIN game g ON g.id = s.game_id
      WHERE g.season_id IN (SELECT value FROM json_each(?1))";
 
-pub const ARCHIVE_RESULTS: &str = "SELECT r.game_id, r.winner_slot_id, r.source
+pub const ARCHIVE_RESULTS: &str = "SELECT r.game_id, r.winner_slot_id, r.source, r.slot0_score, r.slot1_score
      FROM game_result r JOIN game g ON g.id = r.game_id
      WHERE g.season_id IN (SELECT value FROM json_each(?1))";
 
@@ -54,7 +54,7 @@ pub const EVENTS: &str = "SELECT id, slug, name FROM event ORDER BY id";
 
 pub const TEAMS: &str = "SELECT id, slug, name FROM team ORDER BY id";
 
-pub const RESULTS_FOR_SEASON: &str = "SELECT r.game_id, r.winner_slot_id, r.source
+pub const RESULTS_FOR_SEASON: &str = "SELECT r.game_id, r.winner_slot_id, r.source, r.slot0_score, r.slot1_score
      FROM game_result r JOIN game g ON g.id = r.game_id
      WHERE g.season_id = ?1 ORDER BY r.game_id";
 
@@ -187,9 +187,36 @@ pub const BUMP_GENERATION_FOR_PICKS: &str = "UPDATE season SET generation = gene
          SELECT 1 FROM playoff_rank WHERE user_id = ?2 AND season_id = ?1 AND updated_at = ?3)
      RETURNING generation";
 
-/// Parameters: game, winning slot, source.
-pub const UPSERT_RESULT: &str = "INSERT OR REPLACE INTO game_result (game_id, winner_slot_id, source, recorded_at)
-     VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))";
+/// Parameters: game, winning slot, source, the scores of slots 0 and 1 (null for none).
+pub const UPSERT_RESULT: &str = "INSERT OR REPLACE INTO game_result (game_id, winner_slot_id, source, recorded_at, slot0_score, slot1_score)
+     VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?4, ?5)";
+
+/// Parameters: now, polls a game gets. The published, real seasons with a game
+/// that has kicked off and has no result, and either a feed id or polls left
+/// to find one.
+pub const FEED_SEASONS: &str = "SELECT DISTINCT s.id, s.year, s.locks_at, s.generation, s.playoff_format, s.practice, s.draft
+     FROM season s JOIN game g ON g.season_id = s.id
+     WHERE s.draft = 0 AND s.practice = 0 AND g.kickoff_at <= ?1
+       AND g.feed_polls < ?2
+       AND NOT EXISTS (SELECT 1 FROM game_result r WHERE r.game_id = g.id)";
+
+/// Parameters: season.
+pub const FEED_STATES: &str = "SELECT id AS game_id, external_id, feed_polls AS polls, feed_polled_at AS polled_at, feed_flag AS flag
+     FROM game WHERE season_id = ?1 ORDER BY id";
+
+/// Parameters: game, polls, last poll, flag, feed id. A feed id is set only where there is none.
+pub const SET_FEED_STATE: &str = "UPDATE game SET feed_polls = ?2, feed_polled_at = ?3, feed_flag = ?4, external_id = COALESCE(external_id, ?5) WHERE id = ?1";
+
+/// Parameters: month.
+pub const FEED_CALLS: &str = "SELECT calls FROM feed_call WHERE month = ?1";
+
+/// Parameters: month, now, the month's call limit, the latest time the month's
+/// previous call may have been made. Counts a call and returns the new total,
+/// or returns no row when the limit is reached or the previous call is too recent.
+pub const RESERVE_FEED_CALL: &str = "INSERT INTO feed_call (month, calls, last_call_at) VALUES (?1, 1, ?2)
+     ON CONFLICT (month) DO UPDATE SET calls = calls + 1, last_call_at = ?2
+     WHERE calls < ?3 AND last_call_at <= ?4
+     RETURNING calls";
 
 /// Parameters: game.
 pub const DELETE_RESULT: &str = "DELETE FROM game_result WHERE game_id = ?1";
@@ -305,6 +332,11 @@ pub const ALL: &[&str] = &[
     SAVE_PLAYOFF_STATUS,
     BUMP_GENERATION_FOR_PICKS,
     UPSERT_RESULT,
+    FEED_SEASONS,
+    FEED_STATES,
+    SET_FEED_STATE,
+    FEED_CALLS,
+    RESERVE_FEED_CALL,
     BUMP_GENERATION,
     TEAMS,
     PUBLISH_SEASON,

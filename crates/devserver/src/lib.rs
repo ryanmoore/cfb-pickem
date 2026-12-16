@@ -3,6 +3,7 @@
 //! the draft-season generator, which stays out of the Worker.
 
 pub mod draft;
+pub mod feed;
 pub mod import;
 pub mod serve;
 pub mod storage;

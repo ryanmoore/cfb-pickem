@@ -142,3 +142,7 @@
 .picks .chip.tc.on.lost .nm::before { content: "✗ "; }
 .picks .chip.tc .rec { opacity: 1; }
 .picks .bt .tn.tc { line-height: 17px; }
+
+/* A side's final score, at the chip's trailing edge. */
+.picks .chip { position: relative; }
+.picks .chip .sc { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); min-width: 1.7em; padding: 0 5px; border-radius: 7px; background: var(--sand); color: var(--ink); text-align: center; font: 800 1rem/1.4 var(--round); font-variant-numeric: tabular-nums; }

@@ -5,7 +5,7 @@
 //! Because both sit behind this one trait, the two build paths differ only in
 //! their adapter — there is no second copy of the rules to drift.
 
-use crate::model::{EmailHash, Event, FeatureRequest, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
+use crate::model::{EmailHash, Event, FeatureRequest, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
 use chrono::{DateTime, Utc};
 use crate::season_doc::SeasonDoc;
 
@@ -131,4 +131,23 @@ pub trait Storage {
 
     /// Remove a game's result and bump the season's generation in one transaction.
     async fn clear_result(&self, season: SeasonId, game: GameId) -> Result<u64, Self::Error>;
+
+    /// The published, real seasons holding a game that has kicked off by `now` with no result, and either a
+    /// feed id or fewer than `max_polls` polls.
+    async fn feed_seasons(&self, now: DateTime<Utc>, max_polls: u32) -> Result<Vec<Season>, Self::Error>;
+
+    /// The feed's progress on each game of the season.
+    async fn feed_states(&self, season: SeasonId) -> Result<Vec<FeedState>, Self::Error>;
+
+    /// Count an outbound call in `month` ("YYYY-MM") and say whether it may be
+    /// made: not when the month already has `limit` calls, or its previous call
+    /// was made after `not_after`.
+    async fn reserve_feed_call(&self, month: &str, now: DateTime<Utc>, limit: u32, not_after: DateTime<Utc>) -> Result<bool, Self::Error>;
+
+    /// How many calls `month` has used.
+    async fn feed_calls(&self, month: &str) -> Result<u32, Self::Error>;
+
+    /// Store each update's feed state and result together, bumping the season's generation
+    /// when any carries a result.
+    async fn apply_feed(&self, season: SeasonId, updates: &[FeedUpdate]) -> Result<(), Self::Error>;
 }

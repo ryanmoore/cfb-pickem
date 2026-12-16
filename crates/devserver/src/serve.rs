@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use pickem_core::api::{route, Identity, Reply, Request as ApiRequest};
 use tiny_http::{Header, Method, Request, Response};
 
+use crate::feed::FileFeed;
 use crate::storage::SqliteStorage;
 
 /// What a request is authenticated as and keyed with; fixed for the process.
@@ -19,6 +20,8 @@ pub struct Config {
     pub dev_automation: bool,
     pub email_key: Vec<u8>,
     pub dist: PathBuf,
+    /// Where refreshed results come from; with none, a refresh calls out to nothing.
+    pub feed: Option<FileFeed>,
 }
 
 pub fn dist_dir() -> PathBuf {
@@ -114,7 +117,7 @@ fn handle(storage: &SqliteStorage, config: &Config, mut request: Request) {
             host: host.as_deref(),
             body: &body,
         };
-        let reply = pollster::block_on(route(storage, &req, &config.email_key, now))
+        let reply = pollster::block_on(route(storage, config.feed.as_ref(), &req, &config.email_key, now))
             .unwrap_or_else(|e| {
                 eprintln!("storage error: {e:?}");
                 Reply::error(500, "internal error")

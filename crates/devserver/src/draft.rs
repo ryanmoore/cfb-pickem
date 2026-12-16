@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::DateTime;
+use pickem_core::results_feed::same_school;
 use pickem_core::season_doc::{valid_color, GameEntry, NewTeam, SeasonDoc, SlotEntry, TeamEntry, REVIEW};
 use pickem_core::{Event, PlayoffFormat, Team};
 use serde::Deserialize;
@@ -102,7 +103,7 @@ fn match_bowl<'a>(notes: &str, events: &'a [Event]) -> Option<&'a Event> {
 /// source spells differently, or one whose stored name carries more words, is
 /// no match: a near match would attach a pick to the wrong team.
 fn match_team<'a>(school: &str, teams: &'a [Team]) -> Option<&'a Team> {
-    teams.iter().find(|t| t.name.to_lowercase() == school.to_lowercase())
+    teams.iter().find(|t| same_school(&t.name, school))
 }
 
 /// The season's own name for a bowl: the notes without a playoff round prefix

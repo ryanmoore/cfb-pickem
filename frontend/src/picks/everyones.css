@@ -100,3 +100,10 @@
 .ep-me .lp .bowl { font: 800 0.9rem var(--round); }
 .ep-me .lp i { color: var(--muted); }
 .ep-me .lp .dot { margin-right: -6px; color: var(--cran); }
+
+/* The final score beside a team's name. */
+.ep-th .sc { flex: none; margin-left: auto; min-width: 1.7em; padding: 0 5px; border-radius: 7px; background: var(--sand); text-align: center; font: 800 1rem/1.35 var(--round); font-variant-numeric: tabular-nums; }
+.ep-side.b .ep-th .sc { margin-left: 0; margin-right: auto; order: -1; }
+.ep-side.won .ep-th .sc { background: var(--turf); color: #fff; }
+.ep-side.lost .ep-th .sc { color: var(--cran-dk); }
+.groupt .refresh { margin-left: auto; min-height: 30px; padding: 0 10px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--paper); color: var(--ink); font: 700 0.75rem system-ui; cursor: pointer; }

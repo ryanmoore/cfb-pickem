@@ -34,3 +34,7 @@ a.me.admin-link { padding: 0; background: var(--cream); color: var(--turf-dk); t
 .admin .results .danger { background: var(--cran) !important; border-color: var(--cran) !important; color: var(--paper) !important; }
 .admin .results .staged .chip.on { background: var(--paper) !important; color: var(--ink) !important; border: 2px dashed var(--accent) !important; }
 .admin .results .staged .chip.on .nm::after { content: " (unsaved)"; font-weight: 400; font-size: 0.75rem; }
+
+.admin .feedline { margin: 4px 0 10px; font-size: 0.8rem; color: var(--muted); }
+.admin .results .feednote { flex-basis: 100%; margin-top: -6px; font-size: 0.75rem; color: var(--muted); }
+.admin .results .feednote.flag { color: var(--cran-dk); font-weight: 700; }

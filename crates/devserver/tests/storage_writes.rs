@@ -99,7 +99,7 @@ fn writes_bump_the_generation_and_failed_writes_change_nothing() {
     assert_eq!(save(false, false, "v14", "v13"), Some(10));
     assert_eq!(status(), user(false, 2));
 
-    let result = GameResult { game_id: GameId(1), winner_slot_id: SlotId(1), source: ResultSource::Manual };
+    let result = GameResult { game_id: GameId(1), winner_slot_id: SlotId(1), source: ResultSource::Manual, scores: None };
     assert_eq!(pollster::block_on(storage.record_result(SeasonId(1), result)).unwrap(), 11);
     assert_eq!(pollster::block_on(storage.results_for_season(SeasonId(1))).unwrap(), vec![result]);
     fs::remove_file(path).unwrap();
