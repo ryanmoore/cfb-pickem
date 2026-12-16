@@ -3,7 +3,7 @@ import { useState, type CSSProperties } from "react";
 import { fetchGames, fetchMe, fetchPicks, fetchStandings, refreshResults, type ApiGame, type ApiTeam, type Standing } from "../api";
 import { fmt, PanelError, Skeleton, TeamTag } from "../ui";
 import { ordinal } from "../YourSeasons";
-import { byDay, byPoints, gameSides, gameState, livePicks, maxPoints, placeBlock, playoffBoard, teamRows, type GameState, type Players, type Row } from "./everyone";
+import { byDay, byPoints, gameSides, gameState, livePicks, maxPoints, placeBlock, playoffBoard, teamRows, type GameState, type Players, type Row, type Status } from "./everyone";
 import { formatDay, formatWhen } from "./kickoff";
 import { slotName } from "./model";
 import { gameLabel, resolve, teamLabel, toField, type Field } from "./bracket";
@@ -58,8 +58,8 @@ function Tile({ game, games, state, players, max }: { game: ApiGame; games: ApiG
   );
 }
 
-/** A playoff game: teams (or who feeds the slot), kickoff and result. Playoff games take no picks, so there are no pick rows. */
-function PlayoffTile({ game, field, state }: { game: ApiGame; field: Field; state: GameState }) {
+/** A playoff game: teams (or who feeds the slot), kickoff and result, and under each team every player's rank for it, which is what a win is worth to them. */
+function PlayoffTile({ game, field, state, players }: { game: ApiGame; field: Field; state: GameState; players: Players }) {
   const bg = field.games.find((g) => g.id === game.id)!;
   return (
     <article className={`ep-tile playoff ${state}`} id={`g-${game.id}`}>
@@ -73,16 +73,23 @@ function PlayoffTile({ game, field, state }: { game: ApiGame; field: Field; stat
       {[bg.a, bg.b].map((r, i) => {
         const team = resolve(field, r);
         const t = team === undefined ? undefined : field.teams.get(team);
-        const status = bg.winner === undefined ? "open" : bg.winner === team ? "won" : "lost";
+        const status: Status = bg.winner === undefined ? "open" : bg.winner === team ? "won" : "lost";
         const score = game.slots[i].score;
         const waiting = "winner" in r ? `Winner of ${gameLabel(field, field.games.find((g) => g.id === r.winner)!)}` : "";
+        const rows = t ? teamRows(t, players).map((row) => ({ ...row, status })).sort(byPoints) : [];
+        const avg = rows.length ? rows.reduce((n, row) => n + (row.points ?? 0), 0) / rows.length : null;
         return (
           <div key={game.slots[i].id} className={`ep-side ${i ? "b" : "a"} ${status}`}>
             <h4 className="ep-th">
               {t ? <>{status === "won" && "✓ "}<TeamTag team={t}>{teamLabel(field, t.team_season_id)}</TeamTag>{t.mascot && <span className="mc"> {t.mascot}</span>}</> : <span className="ph">{waiting}</span>}
               {score !== null && <b className="sc">{score}</b>}
             </h4>
-            {t?.record && <small className="ep-sub">{t.record}</small>}
+            {t && (
+              <>
+                <small className="ep-sub">{[t.record, avg !== null && `avg rank ${fmt(Math.round(avg * 10) / 10)}`].filter(Boolean).join(" · ")}</small>
+                <PickRows rows={rows} max={field.teams.size} flip={i === 1} />
+              </>
+            )}
           </div>
         );
       })}
@@ -244,7 +251,7 @@ export function EveryonesPicks({ year }: { year: number }) {
       <section className="ep-sec" id={state}>
         <h3 className="groupt">{title} <span className="pill">{sections[state].length}</span>{state === "live" && <RefreshButton />}</h3>
         <div className="ep-games">
-          {sections[state].map((g) => (poIds.has(g.id) ? <PlayoffTile key={g.id} game={g} field={field!} state={state} /> : <Tile key={g.id} game={g} games={all} state={state} players={players} max={max} />))}
+          {sections[state].map((g) => (poIds.has(g.id) ? <PlayoffTile key={g.id} game={g} field={field!} state={state} players={players} /> : <Tile key={g.id} game={g} games={all} state={state} players={players} max={max} />))}
         </div>
       </section>
     );
