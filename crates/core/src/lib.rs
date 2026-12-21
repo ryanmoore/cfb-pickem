@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod api;
+pub mod backup;
 pub mod bracket;
 pub mod cfbd;
 pub mod history;
