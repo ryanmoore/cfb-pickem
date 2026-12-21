@@ -10,10 +10,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Event, PlayoffFormat, Team};
+use crate::sql::stamp;
 use crate::storage::Storage;
 
 /// Marks a generated name or entry a person still has to resolve.
@@ -119,7 +120,7 @@ pub struct SlotEntry {
 #[derive(Debug, Serialize)]
 pub struct Summary {
     pub year: u16,
-    pub locks_at: DateTime<Utc>,
+    pub locks_at: Timestamp,
     pub playoff_format: PlayoffFormat,
     pub games: usize,
     pub playoff_games: usize,
@@ -143,7 +144,7 @@ pub async fn load_season<S: Storage>(
     storage: &S,
     doc: &mut SeasonDoc,
     dry_run: bool,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Result<Summary, LoadError>, S::Error> {
     let existing = storage.season_by_year(doc.year).await?;
     if existing.as_ref().is_some_and(|s| !s.draft) {
@@ -173,8 +174,7 @@ pub fn valid_color(s: &str) -> bool {
 }
 
 fn utc(text: &str) -> Option<String> {
-    let t: DateTime<Utc> = DateTime::parse_from_rfc3339(text).ok()?.into();
-    Some(t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    Some(stamp(text.parse().ok()?))
 }
 
 /// Check a declaration list; returns the entries that are really new.
@@ -296,18 +296,18 @@ pub fn validate(doc: &mut SeasonDoc, events: &[Event], teams: &[Team]) -> Result
         check_bracket(doc, &mut errs);
     }
 
-    let kickoffs: Vec<DateTime<Utc>> =
+    let kickoffs: Vec<Timestamp> =
         doc.games.iter().filter_map(|g| g.kickoff_at.parse().ok()).collect();
     let earliest = kickoffs.iter().min().copied();
     match (&doc.locks_at, earliest) {
         (Some(text), Some(first)) => match utc(text) {
-            Some(t) if t.parse::<DateTime<Utc>>().is_ok_and(|t| t > first) => {
+            Some(t) if t.parse::<Timestamp>().is_ok_and(|t| t > first) => {
                 errs.push(format!("locks_at {text:?} is after the first kickoff; picks must lock before any game starts"));
             }
             Some(t) => doc.locks_at = Some(t),
             None => errs.push(format!("locks_at {text:?} is not an RFC 3339 timestamp")),
         },
-        (None, Some(first)) => doc.locks_at = Some(first.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+        (None, Some(first)) => doc.locks_at = Some(stamp(first)),
         _ => {}
     }
     if !errs.is_empty() {

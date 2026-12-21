@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pickem_core::sql;
 use pickem_core::{
     email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
@@ -67,10 +67,9 @@ impl SqliteStorage {
     }
 }
 
-fn timestamp(row: &Row, idx: usize) -> rusqlite::Result<DateTime<Utc>> {
+fn timestamp(row: &Row, idx: usize) -> rusqlite::Result<Timestamp> {
     let text: String = row.get(idx)?;
-    DateTime::parse_from_rfc3339(&text)
-        .map(Into::into)
+    text.parse::<Timestamp>()
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(idx, Type::Text, e.to_string().into()))
 }
 
@@ -215,7 +214,7 @@ impl Storage for SqliteStorage {
         Ok(generation)
     }
 
-    async fn replace_draft(&self, doc: &SeasonDoc, created_at: DateTime<Utc>) -> Result<(), Self::Error> {
+    async fn replace_draft(&self, doc: &SeasonDoc, created_at: Timestamp) -> Result<(), Self::Error> {
         let tx = self.conn.unchecked_transaction()?;
         for (statement, args) in sql::replace_draft(doc, &sql::stamp(created_at)) {
             let args = args.into_iter().map(|a| match a {
@@ -245,11 +244,11 @@ impl Storage for SqliteStorage {
         rows.collect()
     }
 
-    async fn add_feature_request(&self, user: UserId, body: &str, created_at: DateTime<Utc>, limit: u32) -> Result<Option<i64>, Self::Error> {
+    async fn add_feature_request(&self, user: UserId, body: &str, created_at: Timestamp, limit: u32) -> Result<Option<i64>, Self::Error> {
         self.conn.query_row(sql::ADD_FEATURE_REQUEST, params![user.0, body, sql::stamp(created_at), limit], |r| r.get(0)).optional()
     }
 
-    async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, Self::Error> {
+    async fn ingest_feature_request(&self, id: i64, at: Timestamp) -> Result<bool, Self::Error> {
         Ok(self.conn.query_row(sql::INGEST_FEATURE_REQUEST, params![id, sql::stamp(at)], |_| Ok(())).optional()?.is_some())
     }
 
@@ -259,7 +258,7 @@ impl Storage for SqliteStorage {
         rows.collect()
     }
 
-    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<(), Self::Error> {
+    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: Timestamp) -> Result<(), Self::Error> {
         self.conn.execute(sql::SET_PICK_DEADLINE, params![season.0, user.0, sql::stamp(at)]).map(drop)
     }
 
@@ -283,7 +282,7 @@ impl Storage for SqliteStorage {
         Ok(generation)
     }
 
-    async fn feed_seasons(&self, now: DateTime<Utc>, max_polls: u32) -> Result<Vec<Season>, Self::Error> {
+    async fn feed_seasons(&self, now: Timestamp, max_polls: u32) -> Result<Vec<Season>, Self::Error> {
         self.conn.prepare(sql::FEED_SEASONS)?.query_map(params![sql::stamp(now), max_polls], season_row)?.collect()
     }
 
@@ -302,7 +301,7 @@ impl Storage for SqliteStorage {
             .collect()
     }
 
-    async fn reserve_feed_call(&self, month: &str, now: DateTime<Utc>, limit: u32, not_after: DateTime<Utc>) -> Result<bool, Self::Error> {
+    async fn reserve_feed_call(&self, month: &str, now: Timestamp, limit: u32, not_after: Timestamp) -> Result<bool, Self::Error> {
         let args = params![month, sql::stamp(now), limit, sql::stamp(not_after)];
         Ok(self.conn.query_row(sql::RESERVE_FEED_CALL, args, |_| Ok(())).optional()?.is_some())
     }

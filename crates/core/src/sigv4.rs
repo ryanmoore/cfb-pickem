@@ -3,7 +3,7 @@
 //! The payload is sent as `UNSIGNED-PAYLOAD`, which S3 accepts over TLS and
 //! which spares hashing a whole database dump inside a CPU-limited Worker.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
@@ -14,7 +14,7 @@ pub struct PutObject<'a> {
     pub bucket: &'a str,
     /// Object key without a leading slash.
     pub key: &'a str,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// A signed request: the URL to PUT to and the headers to send with it.
@@ -50,7 +50,7 @@ fn encode_path(path: &str) -> String {
 pub fn sign_put(req: &PutObject) -> Signed {
     let host = format!("{}.s3.{}.amazonaws.com", req.bucket, req.region);
     let path = format!("/{}", encode_path(req.key));
-    let amz_date = req.now.format("%Y%m%dT%H%M%SZ").to_string();
+    let amz_date = req.now.strftime("%Y%m%dT%H%M%SZ").to_string();
     let date = &amz_date[..8];
     let payload = "UNSIGNED-PAYLOAD";
 

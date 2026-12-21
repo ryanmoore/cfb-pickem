@@ -5,7 +5,7 @@
 //! (`docs/deploy.md`). Only the fields used are read, so the rest of each game costs nothing
 //! to skip.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::results_feed::FeedGame;
@@ -18,7 +18,7 @@ pub fn games_url(base: &str, year: u16) -> String {
 #[serde(rename_all = "camelCase")]
 struct Game {
     id: i64,
-    start_date: DateTime<Utc>,
+    start_date: Timestamp,
     completed: bool,
     home_team: String,
     away_team: String,

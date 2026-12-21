@@ -3,15 +3,15 @@
 //! Parameters are numbered (`?1`), which both bind by position. Timestamps
 //! are written as RFC 3339 UTC, the form [`crate::model`] parses.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::model::PlayoffFormat;
 use crate::season_doc::SeasonDoc;
 
 /// A time as the statements store it.
-pub fn stamp(t: DateTime<Utc>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+pub fn stamp(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 pub const SEASONS: &str = "SELECT id, year, locks_at, generation, playoff_format, practice, draft FROM season";

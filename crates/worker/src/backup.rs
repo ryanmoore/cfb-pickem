@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pickem_core::sigv4::{sign_put, PutObject};
 use serde::Deserialize;
 use serde_json::json;
@@ -96,7 +96,7 @@ async fn export_signed_url(env: &Env) -> Result<String> {
     Err(Error::RustError(format!("export still running after {MAX_POLLS} polls")))
 }
 
-pub async fn run(env: &Env, now: DateTime<Utc>) -> Result<()> {
+pub async fn run(env: &Env, now: Timestamp) -> Result<()> {
     let dump_url = export_signed_url(env).await?;
     let dump = Fetch::Url(dump_url.parse().map_err(|_| Error::RustError("bad signed_url".into()))?)
         .send()
@@ -105,7 +105,7 @@ pub async fn run(env: &Env, now: DateTime<Utc>) -> Result<()> {
         .await?;
 
     let prefix = var(env, "S3_PREFIX")?;
-    let key = format!("{}/pickem-{}.sql", prefix.trim_matches('/'), now.format("%Y-%m-%d"));
+    let key = format!("{}/pickem-{}.sql", prefix.trim_matches('/'), now.strftime("%Y-%m-%d"));
     let signed = sign_put(&PutObject {
         access_key_id: &env.secret("AWS_ACCESS_KEY_ID")?.to_string(),
         secret_access_key: &env.secret("AWS_SECRET_ACCESS_KEY")?.to_string(),

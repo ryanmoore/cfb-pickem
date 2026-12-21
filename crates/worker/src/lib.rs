@@ -8,7 +8,7 @@ mod identity;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pickem_core::api::{route, Identity, Reply, Request as ApiRequest};
 use pickem_core::results_feed::{refresh, Trigger};
 use worker::{
@@ -16,8 +16,8 @@ use worker::{
     ScheduledEvent,
 };
 
-fn now() -> DateTime<Utc> {
-    DateTime::from_timestamp_millis(Date::now().as_millis() as i64).expect("in range")
+fn now() -> Timestamp {
+    Timestamp::from_millisecond(Date::now().as_millis() as i64).expect("in range")
 }
 
 fn json_response(reply: Reply) -> Result<Response> {

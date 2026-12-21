@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pickem_core::access::{self, Subject};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -115,7 +115,7 @@ async fn verify_rs256(jwk: &serde_json::Value, signed: &str, signature: &[u8]) -
 /// The verified subject of the caller's Access token, or `None` when there is
 /// no valid one. A bad token is logged and treated as signed out: the public
 /// pages still work for it.
-pub async fn caller_subject(req: &Request, access: &Access<'_>, now: DateTime<Utc>) -> Option<Subject> {
+pub async fn caller_subject(req: &Request, access: &Access<'_>, now: Timestamp) -> Option<Subject> {
     let raw = token_from(req)?;
     let verified = async {
         let token = access::parse(&raw).map_err(|e| Error::RustError(e.to_string()))?;

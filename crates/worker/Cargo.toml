@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 [dependencies]
 pickem-core = { path = "../core" }
 worker = { version = "0.8", features = ["d1"] }
-chrono.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 js-sys = "0.3"

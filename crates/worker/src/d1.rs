@@ -3,7 +3,7 @@
 //! Integers are bound as JS numbers: `JsValue::from(i64)` would produce a
 //! BigInt, which D1 rejects.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pickem_core::sql;
 use pickem_core::{
     Archive, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
@@ -47,9 +47,8 @@ struct VersionRow {
     version: Option<String>,
 }
 
-fn time(text: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(text)
-        .map(Into::into)
+fn time(text: &str) -> Result<Timestamp> {
+    text.parse()
         .map_err(|e| Error::RustError(format!("bad timestamp {text:?}: {e}")))
 }
 
@@ -385,7 +384,7 @@ impl Storage for D1Storage {
         self.batch_generation(statements).await
     }
 
-    async fn replace_draft(&self, doc: &SeasonDoc, created_at: DateTime<Utc>) -> Result<()> {
+    async fn replace_draft(&self, doc: &SeasonDoc, created_at: Timestamp) -> Result<()> {
         let mut statements = Vec::new();
         for (statement, args) in sql::replace_draft(doc, &sql::stamp(created_at)) {
             let args: Vec<JsValue> = args
@@ -417,13 +416,13 @@ impl Storage for D1Storage {
         self.query(sql::FEATURE_REQUESTS, &[user.map_or(JsValue::NULL, |u| num(u.0)), num(new_only.into())]).await
     }
 
-    async fn add_feature_request(&self, user: UserId, body: &str, created_at: DateTime<Utc>, limit: u32) -> Result<Option<i64>> {
+    async fn add_feature_request(&self, user: UserId, body: &str, created_at: Timestamp, limit: u32) -> Result<Option<i64>> {
         let args = [num(user.0), body.into(), sql::stamp(created_at).into(), num(limit.into())];
         let rows: Vec<IdRow> = self.query(sql::ADD_FEATURE_REQUEST, &args).await?;
         Ok(rows.first().map(|r| r.id))
     }
 
-    async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool> {
+    async fn ingest_feature_request(&self, id: i64, at: Timestamp) -> Result<bool> {
         let rows: Vec<IdRow> = self.query(sql::INGEST_FEATURE_REQUEST, &[num(id), sql::stamp(at).into()]).await?;
         Ok(!rows.is_empty())
     }
@@ -432,7 +431,7 @@ impl Storage for D1Storage {
         self.query(sql::PICK_DEADLINES, &[]).await
     }
 
-    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<()> {
+    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: Timestamp) -> Result<()> {
         let args = [num(season.0), num(user.0), sql::stamp(at).into()];
         self.0.prepare(sql::SET_PICK_DEADLINE).bind(&args)?.run().await.map(drop)
     }
@@ -460,7 +459,7 @@ impl Storage for D1Storage {
         .ok_or_else(|| Error::RustError("season not found".into()))
     }
 
-    async fn feed_seasons(&self, now: DateTime<Utc>, max_polls: u32) -> Result<Vec<Season>> {
+    async fn feed_seasons(&self, now: Timestamp, max_polls: u32) -> Result<Vec<Season>> {
         let rows: Vec<SeasonRow> = self.query(sql::FEED_SEASONS, &[sql::stamp(now).into(), num(max_polls.into())]).await?;
         rows.into_iter().map(SeasonRow::into_season).collect()
     }
@@ -480,7 +479,7 @@ impl Storage for D1Storage {
             .collect()
     }
 
-    async fn reserve_feed_call(&self, month: &str, now: DateTime<Utc>, limit: u32, not_after: DateTime<Utc>) -> Result<bool> {
+    async fn reserve_feed_call(&self, month: &str, now: Timestamp, limit: u32, not_after: Timestamp) -> Result<bool> {
         let args = [month.into(), sql::stamp(now).into(), num(limit.into()), sql::stamp(not_after).into()];
         let rows: Vec<CallsRow> = self.query(sql::RESERVE_FEED_CALL, &args).await?;
         Ok(!rows.is_empty())

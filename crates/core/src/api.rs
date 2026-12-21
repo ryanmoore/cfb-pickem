@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::access::Subject;
@@ -76,7 +76,7 @@ pub struct Request<'a> {
 struct SeasonSummary {
     year: u16,
     locked: bool,
-    locks_at: DateTime<Utc>,
+    locks_at: Timestamp,
     practice: bool,
     /// Only admins are told of a draft season.
     draft: bool,
@@ -128,7 +128,7 @@ struct TeamView<'a> {
 struct GameView<'a> {
     id: GameId,
     name: String,
-    kickoff_at: DateTime<Utc>,
+    kickoff_at: Timestamp,
     fixed_wager: Option<u32>,
     slots: Vec<SlotView<'a>>,
     winner_slot_id: Option<SlotId>,
@@ -250,7 +250,7 @@ pub async fn route<S: Storage, F: ResultsFeed>(
     feed: Option<&F>,
     req: &Request<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     if req.method != "GET" {
         if let Some(reply) = csrf_guard(req) {
@@ -353,7 +353,7 @@ async fn seasons<S: Storage>(
     storage: &S,
     identity: Identity<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     let locks = locks_for(storage, identity, email_key).await?;
     let mut seasons = storage.seasons().await?;
@@ -379,7 +379,7 @@ async fn standings_reply<S: Storage>(
     year: &str,
     identity: Identity<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     let Some(season) = season_for(storage, year, identity, email_key).await? else {
         return Ok(Reply::error(404, "no such season"));
@@ -494,7 +494,7 @@ async fn history_reply<S: Storage>(
     storage: &S,
     identity: Identity<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     let locks = locks_for(storage, identity, email_key).await?;
     let mut seasons = storage.seasons().await?;
@@ -664,7 +664,7 @@ async fn picks<S: Storage>(
     year: &str,
     identity: Identity<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     let Some(season) = season_for(storage, year, identity, email_key).await? else {
         return Ok(Reply::error(404, "no such season"));
@@ -710,7 +710,7 @@ async fn picks<S: Storage>(
 struct Locks(Vec<PickDeadline>);
 
 impl Locks {
-    fn of(&self, season: &Season) -> DateTime<Utc> {
+    fn of(&self, season: &Season) -> Timestamp {
         self.0.iter().filter(|d| d.season_id == season.id).fold(season.locks_at, |lock, d| lock.max(d.deadline_at))
     }
 }
@@ -793,7 +793,7 @@ async fn put_picks<S: Storage>(
     year: &str,
     req: &Request<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     let user = match require_user(storage, req.identity, email_key).await? {
         Ok(user) => user,
@@ -851,7 +851,7 @@ async fn put_picks<S: Storage>(
     if !problems.is_empty() {
         return Ok(Reply::json(422, &serde_json::json!({ "error": "invalid picks", "problems": problems })));
     }
-    let version = now.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let version = now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let base = body.base_version.as_ref().map(|v| v.as_deref().unwrap_or(""));
     // Saves are debounced, so several quick moves arrive as one save: this
     // counts saves that changed the ranking, not individual moves.
@@ -887,7 +887,7 @@ async fn refresh_results<S: Storage, F: ResultsFeed>(
     feed: Option<&F>,
     identity: Identity<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     if let Err(reply) = require_user(storage, identity, email_key).await? {
         return Ok(reply);
@@ -901,7 +901,7 @@ async fn refresh_results<S: Storage, F: ResultsFeed>(
 
 /// The month's call count and, for each game, whether it has a feed id, when the feed next polls it
 /// (`null` once it has given up; meaningful while the game has no result) and what it flagged.
-async fn feed_progress<S: Storage>(storage: &S, year: &str, req: &Request<'_>, email_key: &[u8], now: DateTime<Utc>) -> Result<Reply, S::Error> {
+async fn feed_progress<S: Storage>(storage: &S, year: &str, req: &Request<'_>, email_key: &[u8], now: Timestamp) -> Result<Reply, S::Error> {
     if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
         return Ok(reply);
     }
@@ -917,7 +917,7 @@ async fn feed_progress<S: Storage>(storage: &S, year: &str, req: &Request<'_>, e
             Some(serde_json::json!({ "game_id": st.game_id, "has_id": st.external_id.is_some(), "next_poll_at": next_poll(game.kickoff_at, st.polls, st.polled_at), "flag": st.flag }))
         })
         .collect();
-    let calls = storage.feed_calls(&now.format("%Y-%m").to_string()).await?;
+    let calls = storage.feed_calls(&now.strftime("%Y-%m").to_string()).await?;
     Ok(Reply::json(200, &serde_json::json!({ "calls": calls, "limit": CALLS_PER_MONTH, "games": games })))
 }
 
@@ -1018,7 +1018,7 @@ async fn list_deadlines<S: Storage>(storage: &S, year: &str, req: &Request<'_>, 
 
 #[derive(Deserialize)]
 struct DeadlineBody {
-    deadline_at: DateTime<Utc>,
+    deadline_at: Timestamp,
 }
 
 /// Give a player until `deadline_at` to save picks, though the season has locked.
@@ -1072,7 +1072,7 @@ async fn put_draft<S: Storage>(
     year: &str,
     req: &Request<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
     dry_run: bool,
 ) -> Result<Reply, S::Error> {
     if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
@@ -1190,7 +1190,7 @@ async fn add_request<S: Storage>(
     storage: &S,
     req: &Request<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     let user = match require_user(storage, req.identity, email_key).await? {
         Ok(user) => user,
@@ -1232,7 +1232,7 @@ async fn ingest_request<S: Storage>(
     id: &str,
     req: &Request<'_>,
     email_key: &[u8],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Reply, S::Error> {
     if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
         return Ok(reply);
@@ -1443,7 +1443,7 @@ mod tests {
         async fn teams(&self) -> Result<Vec<Team>, ()> {
             Ok(vec![])
         }
-        async fn replace_draft(&self, _: &SeasonDoc, _: DateTime<Utc>) -> Result<(), ()> {
+        async fn replace_draft(&self, _: &SeasonDoc, _: Timestamp) -> Result<(), ()> {
             unimplemented!("season loading is tested against SQLite")
         }
         async fn publish_season(&self, _: u16) -> Result<Option<u64>, ()> {
@@ -1531,26 +1531,26 @@ mod tests {
             let wanted = all.iter().filter(|(u, r)| user.is_none_or(|w| w == *u) && !(new_only && r.ingested_at.is_some()));
             Ok(wanted.map(|(_, r)| r.clone()).rev().collect())
         }
-        async fn add_feature_request(&self, user: UserId, body: &str, at: DateTime<Utc>, limit: u32) -> Result<Option<i64>, ()> {
+        async fn add_feature_request(&self, user: UserId, body: &str, at: Timestamp, limit: u32) -> Result<Option<i64>, ()> {
             let mut all = self.requests.borrow_mut();
             if all.iter().filter(|(u, _)| *u == user).count() >= limit as usize {
                 return Ok(None);
             }
             let id = all.len() as i64 + 1;
             let display_name = self.users.borrow().iter().find(|u| u.id == user).unwrap().display_name.clone();
-            all.push((user, FeatureRequest { id, display_name, body: body.into(), created_at: at.to_rfc3339(), ingested_at: None }));
+            all.push((user, FeatureRequest { id, display_name, body: body.into(), created_at: at.to_string(), ingested_at: None }));
             Ok(Some(id))
         }
-        async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, ()> {
+        async fn ingest_feature_request(&self, id: i64, at: Timestamp) -> Result<bool, ()> {
             let mut all = self.requests.borrow_mut();
             let Some((_, r)) = all.iter_mut().find(|(_, r)| r.id == id) else { return Ok(false) };
-            r.ingested_at.get_or_insert(at.to_rfc3339());
+            r.ingested_at.get_or_insert(at.to_string());
             Ok(true)
         }
         async fn pick_deadlines(&self) -> Result<Vec<PickDeadline>, ()> {
             Ok(self.deadlines.borrow().clone())
         }
-        async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<(), ()> {
+        async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: Timestamp) -> Result<(), ()> {
             let mut all = self.deadlines.borrow_mut();
             all.retain(|d| d.user_id != user);
             all.push(PickDeadline { season_id: season, user_id: user, deadline_at: at });
@@ -1569,13 +1569,13 @@ mod tests {
             self.generation.set(self.generation.get() + 1);
             Ok(self.generation.get())
         }
-        async fn feed_seasons(&self, _: DateTime<Utc>, _: u32) -> Result<Vec<Season>, ()> {
+        async fn feed_seasons(&self, _: Timestamp, _: u32) -> Result<Vec<Season>, ()> {
             Ok(vec![])
         }
         async fn feed_states(&self, _: SeasonId) -> Result<Vec<FeedState>, ()> {
             Ok(vec![])
         }
-        async fn reserve_feed_call(&self, _: &str, _: DateTime<Utc>, _: u32, _: DateTime<Utc>) -> Result<bool, ()> {
+        async fn reserve_feed_call(&self, _: &str, _: Timestamp, _: u32, _: Timestamp) -> Result<bool, ()> {
             Ok(false)
         }
         async fn feed_calls(&self, _: &str) -> Result<u32, ()> {

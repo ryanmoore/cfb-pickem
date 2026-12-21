@@ -223,9 +223,9 @@ pub fn validate_confidence_permutation(
 mod tests {
     use super::*;
     use crate::model::{GameId, SeasonId, SlotId, UserId};
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
 
-    fn ts() -> DateTime<Utc> {
+    fn ts() -> Timestamp {
         "2026-12-20T17:00:00Z".parse().unwrap()
     }
 

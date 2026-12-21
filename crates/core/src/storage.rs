@@ -6,7 +6,7 @@
 //! their adapter — there is no second copy of the rules to drift.
 
 use crate::model::{EmailHash, Event, FeatureRequest, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use crate::season_doc::SeasonDoc;
 
 /// Several seasons' games, results, picks and rankings, as the per-season reads
@@ -93,7 +93,7 @@ pub trait Storage {
     /// document, all or nothing; fails without changes if that year has a
     /// published season. Events and teams the document declares new are
     /// created unless their slug already exists.
-    async fn replace_draft(&self, doc: &SeasonDoc, created_at: DateTime<Utc>) -> Result<(), Self::Error>;
+    async fn replace_draft(&self, doc: &SeasonDoc, created_at: Timestamp) -> Result<(), Self::Error>;
 
     /// Make a draft season visible to everyone. Returns its new generation,
     /// or `None` when `year` has no draft.
@@ -112,16 +112,16 @@ pub trait Storage {
 
     /// Store a request unless `user` already has `limit` of them; the new id,
     /// or `None` at the limit.
-    async fn add_feature_request(&self, user: UserId, body: &str, created_at: DateTime<Utc>, limit: u32) -> Result<Option<i64>, Self::Error>;
+    async fn add_feature_request(&self, user: UserId, body: &str, created_at: Timestamp, limit: u32) -> Result<Option<i64>, Self::Error>;
 
     /// Mark a request ingested, keeping an earlier time; `false` when there is no such request.
-    async fn ingest_feature_request(&self, id: i64, at: DateTime<Utc>) -> Result<bool, Self::Error>;
+    async fn ingest_feature_request(&self, id: i64, at: Timestamp) -> Result<bool, Self::Error>;
 
     /// Every personal pick deadline, across seasons; there are only a few.
     async fn pick_deadlines(&self) -> Result<Vec<PickDeadline>, Self::Error>;
 
     /// Set or replace a player's personal pick deadline for the season.
-    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: DateTime<Utc>) -> Result<(), Self::Error>;
+    async fn set_pick_deadline(&self, season: SeasonId, user: UserId, at: Timestamp) -> Result<(), Self::Error>;
 
     /// Remove a player's personal pick deadline; `false` when they had none.
     async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool, Self::Error>;
@@ -134,7 +134,7 @@ pub trait Storage {
 
     /// The published, real seasons holding a game that has kicked off by `now` with no result, and either a
     /// feed id or fewer than `max_polls` polls.
-    async fn feed_seasons(&self, now: DateTime<Utc>, max_polls: u32) -> Result<Vec<Season>, Self::Error>;
+    async fn feed_seasons(&self, now: Timestamp, max_polls: u32) -> Result<Vec<Season>, Self::Error>;
 
     /// The feed's progress on each game of the season.
     async fn feed_states(&self, season: SeasonId) -> Result<Vec<FeedState>, Self::Error>;
@@ -142,7 +142,7 @@ pub trait Storage {
     /// Count an outbound call in `month` ("YYYY-MM") and say whether it may be
     /// made: not when the month already has `limit` calls, or its previous call
     /// was made after `not_after`.
-    async fn reserve_feed_call(&self, month: &str, now: DateTime<Utc>, limit: u32, not_after: DateTime<Utc>) -> Result<bool, Self::Error>;
+    async fn reserve_feed_call(&self, month: &str, now: Timestamp, limit: u32, not_after: Timestamp) -> Result<bool, Self::Error>;
 
     /// How many calls `month` has used.
     async fn feed_calls(&self, month: &str) -> Result<u32, Self::Error>;

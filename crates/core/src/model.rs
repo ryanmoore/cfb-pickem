@@ -3,7 +3,7 @@
 //! Identifiers are newtypes so an id for one entity cannot be passed where
 //! another's is expected.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -99,7 +99,7 @@ pub struct FeatureRequest {
 pub struct PickDeadline {
     pub season_id: SeasonId,
     pub user_id: UserId,
-    pub deadline_at: DateTime<Utc>,
+    pub deadline_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,7 +116,7 @@ pub struct Season {
     pub id: SeasonId,
     pub year: u16,
     /// Picks are immutable from this instant.
-    pub locks_at: DateTime<Utc>,
+    pub locks_at: Timestamp,
     /// Bumped by any write that changes derived data. Cacheable responses are
     /// addressed by it, so stale entries are superseded rather than purged.
     pub generation: u64,
@@ -180,7 +180,7 @@ pub struct Game {
     /// Set when this season's name for the event differs from the canonical
     /// one, as sponsorship changes cause.
     pub display_name: Option<String>,
-    pub kickoff_at: DateTime<Utc>,
+    pub kickoff_at: Timestamp,
     /// `None`: each player assigns this game a confidence value.
     /// `Some(n)`: every player scores `n` and assigns no confidence.
     ///
@@ -285,7 +285,7 @@ pub struct FeedState {
     pub external_id: Option<i64>,
     /// Polls made since kickoff.
     pub polls: u32,
-    pub polled_at: Option<DateTime<Utc>>,
+    pub polled_at: Option<Timestamp>,
     pub flag: Option<FeedFlag>,
 }
 

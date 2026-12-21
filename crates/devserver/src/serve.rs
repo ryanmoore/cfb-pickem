@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pickem_core::api::{route, Identity, Reply, Request as ApiRequest};
 use tiny_http::{Header, Method, Request, Response};
 
@@ -28,9 +28,9 @@ pub fn dist_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/dist")
 }
 
-pub fn now() -> DateTime<Utc> {
+pub fn now() -> Timestamp {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs();
-    DateTime::from_timestamp(secs as i64, 0).expect("in range")
+    Timestamp::from_second(secs as i64).expect("in range")
 }
 
 fn header(name: &str, value: &str) -> Header {

@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use pickem_core::api::{route, Identity, Request};
 use pickem_core::email_hash;
 use pickem_core::results_feed::{refresh, FeedGame, ResultsFeed, Trigger};
@@ -41,7 +41,7 @@ fn played(id: i64, home: &str, home_points: u32, away: &str, away_points: u32) -
 
 fn unplayed(id: i64, home: &str, away: &str, days_late: i64) -> FeedGame {
     let game = played(id, home, 0, away, 0);
-    FeedGame { completed: false, home_points: None, away_points: None, start: game.start + Duration::days(days_late), ..game }
+    FeedGame { completed: false, home_points: None, away_points: None, start: game.start + SignedDuration::from_hours(24 * days_late), ..game }
 }
 
 /// What the feed knows once the games have been played, except those it has not finished.
@@ -98,15 +98,15 @@ fn database() -> SqliteStorage {
     storage
 }
 
-fn at(minutes: i64) -> DateTime<Utc> {
-    KICKOFF.parse::<DateTime<Utc>>().unwrap() + Duration::minutes(minutes)
+fn at(minutes: i64) -> Timestamp {
+    KICKOFF.parse::<Timestamp>().unwrap() + SignedDuration::from_mins(minutes)
 }
 
-fn run(db: &SqliteStorage, feed: &Feed, trigger: Trigger, now: DateTime<Utc>) -> bool {
+fn run(db: &SqliteStorage, feed: &Feed, trigger: Trigger, now: Timestamp) -> bool {
     pollster::block_on(refresh(db, feed, trigger, now)).unwrap().called
 }
 
-fn call(db: &SqliteStorage, feed: &Feed, method: &str, path: &str, who: &str, now: DateTime<Utc>) -> (u16, Value) {
+fn call(db: &SqliteStorage, feed: &Feed, method: &str, path: &str, who: &str, now: Timestamp) -> (u16, Value) {
     let req = Request { method, path, identity: Identity::Email(who), content_type: Some("application/json"), origin: None, host: None, body: b"{}" };
     let reply = pollster::block_on(route(db, Some(feed), &req, KEY, now)).unwrap();
     (reply.status, serde_json::from_str(&reply.body).unwrap())

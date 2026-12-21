@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::bracket::Bracket;
 use crate::model::{FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, ResultSource, SeasonId, SlotSource, TeamSeason};
@@ -44,7 +44,7 @@ pub struct FeedGame {
     pub away_points: Option<u32>,
     /// Both teams are in the top division.
     pub top_division: bool,
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
 }
 
 impl FeedGame {
@@ -71,14 +71,14 @@ pub fn same_school(a: &str, b: &str) -> bool {
 }
 
 /// When a game is next polled: `None` once its polls are used up.
-pub fn next_poll(kickoff: DateTime<Utc>, polls: u32, polled_at: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+pub fn next_poll(kickoff: Timestamp, polls: u32, polled_at: Option<Timestamp>) -> Option<Timestamp> {
     match polls {
-        0 => Some(kickoff + Duration::minutes(FIRST_POLL_MINUTES)),
-        n => Some(polled_at? + Duration::minutes(*RETRY_GAPS_MINUTES.get(n as usize - 1)?)),
+        0 => Some(kickoff + SignedDuration::from_mins(FIRST_POLL_MINUTES)),
+        n => Some(polled_at? + SignedDuration::from_mins(*RETRY_GAPS_MINUTES.get(n as usize - 1)?)),
     }
 }
 
-fn is_due(game: &Game, state: &FeedState, now: DateTime<Utc>) -> bool {
+fn is_due(game: &Game, state: &FeedState, now: Timestamp) -> bool {
     next_poll(game.kickoff_at, state.polls, state.polled_at).is_some_and(|t| t <= now)
 }
 
@@ -123,7 +123,7 @@ impl SeasonData {
 
     /// Games that have kicked off with no result, have polls left, and that the feed can answer for: those
     /// with a feed id, and those whose teams are known, which it may be able to find one for.
-    pub fn pending(&self, now: DateTime<Utc>) -> Vec<(&Game, &FeedState)> {
+    pub fn pending(&self, now: Timestamp) -> Vec<(&Game, &FeedState)> {
         let bracket = self.bracket();
         self.states
             .iter()
@@ -145,7 +145,7 @@ enum Adoption {
     Ambiguous,
 }
 
-fn adoption(names: [&str; 2], kickoff: DateTime<Utc>, feed: &[FeedGame], used: &HashSet<i64>) -> Option<Adoption> {
+fn adoption(names: [&str; 2], kickoff: Timestamp, feed: &[FeedGame], used: &HashSet<i64>) -> Option<Adoption> {
     let mut fits = feed.iter().filter(|f| {
         f.top_division
             && !used.contains(&f.id)
@@ -153,7 +153,7 @@ fn adoption(names: [&str; 2], kickoff: DateTime<Utc>, feed: &[FeedGame], used: &
     });
     match (fits.next(), fits.next()) {
         (None, _) => None,
-        (Some(f), None) if (f.start - kickoff).abs() <= Duration::hours(KICKOFF_SLACK_HOURS) => Some(Adoption::Id(f.id)),
+        (Some(f), None) if (f.start - kickoff).abs() <= SignedDuration::from_hours(KICKOFF_SLACK_HOURS) => Some(Adoption::Id(f.id)),
         _ => Some(Adoption::Ambiguous),
     }
 }
@@ -173,7 +173,7 @@ fn scores_by_slot(names: [Option<&str>; 2], feed: &FeedGame, (home, away): (u32,
 /// What a feed response changes: a game with no feed id may get one; a finished game gets its result (or,
 /// beside a manual result that agrees, its scores; beside one that disagrees, a flag); and a game that was
 /// due but is not finished uses up a poll.
-fn settle(data: &SeasonData, feed: &[FeedGame], now: DateTime<Utc>) -> Vec<FeedUpdate> {
+fn settle(data: &SeasonData, feed: &[FeedGame], now: Timestamp) -> Vec<FeedUpdate> {
     let bracket = data.bracket();
     let mut used: HashSet<i64> = data.states.iter().filter_map(|s| s.external_id).collect();
     data.states
@@ -247,11 +247,11 @@ pub struct Outcome {
 }
 
 /// Call the feed if `trigger` and the games call for it, and store what it says.
-pub async fn refresh<S: Storage, F: ResultsFeed>(storage: &S, feed: &F, trigger: Trigger, now: DateTime<Utc>) -> Result<Outcome, S::Error> {
-    let month = now.format("%Y-%m").to_string();
+pub async fn refresh<S: Storage, F: ResultsFeed>(storage: &S, feed: &F, trigger: Trigger, now: Timestamp) -> Result<Outcome, S::Error> {
+    let month = now.strftime("%Y-%m").to_string();
     let (not_after, limit) = match trigger {
         Trigger::Schedule => (now, CALLS_PER_MONTH),
-        Trigger::Request => (now - Duration::minutes(REQUEST_GAP_MINUTES), REQUEST_CALLS_PER_MONTH),
+        Trigger::Request => (now - SignedDuration::from_mins(REQUEST_GAP_MINUTES), REQUEST_CALLS_PER_MONTH),
     };
     let mut outcome = Outcome::default();
     for season in storage.feed_seasons(now, MAX_POLLS).await? {
@@ -285,8 +285,8 @@ mod tests {
 
     #[test]
     fn polls_start_after_kickoff_then_retry_at_fixed_gaps_and_stop() {
-        let kickoff: DateTime<Utc> = "2030-12-20T20:00:00Z".parse().unwrap();
-        let at = |s: &str| Some(s.parse::<DateTime<Utc>>().unwrap());
+        let kickoff: Timestamp = "2030-12-20T20:00:00Z".parse().unwrap();
+        let at = |s: &str| Some(s.parse::<Timestamp>().unwrap());
         for (polls, polled_at, expected) in [
             (0, None, at("2030-12-20T23:45:00Z")),
             (1, at("2030-12-20T23:50:00Z"), at("2030-12-21T00:20:00Z")),

@@ -7,7 +7,7 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -99,7 +99,7 @@ impl Claims {
         &self,
         aud: &str,
         team_domain: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Subject, AccessError> {
         let aud_ok = match &self.aud {
             Audience::One(a) => a == aud,
@@ -111,7 +111,7 @@ impl Claims {
         if self.iss != format!("https://{team_domain}") {
             return Err(AccessError::Issuer);
         }
-        let now = now.timestamp();
+        let now = now.as_second();
         if now >= self.exp {
             return Err(AccessError::Expired);
         }
@@ -145,7 +145,7 @@ mod tests {
     fn check(claims: &str) -> Result<Subject, AccessError> {
         let raw = token("RS256", claims);
         let t = parse(&raw)?;
-        let now = DateTime::from_timestamp(NOW, 0).unwrap();
+        let now = Timestamp::from_second(NOW).unwrap();
         t.claims.verified_subject("app-aud", "team.cloudflareaccess.com", now)
     }
 
