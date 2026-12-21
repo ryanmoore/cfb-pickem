@@ -1569,6 +1569,12 @@ mod tests {
             self.generation.set(self.generation.get() + 1);
             Ok(self.generation.get())
         }
+        async fn backup_status(&self) -> Result<Option<BackupStatus>, ()> {
+            Ok(None)
+        }
+        async fn record_backup(&self, _: Timestamp, _: Result<Timestamp, &str>) -> Result<(), ()> {
+            Ok(())
+        }
         async fn feed_seasons(&self, _: Timestamp, _: u32) -> Result<Vec<Season>, ()> {
             Ok(vec![])
         }

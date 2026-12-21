@@ -6,7 +6,7 @@
 use jiff::Timestamp;
 use pickem_core::sql;
 use pickem_core::{
-    Archive, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
+    Archive, BackupStatus, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
     SlotSource, Storage, Team, TeamId, TeamSeason, TeamSeasonId, User, UserId, SeasonDoc,
 };
 use serde::de::DeserializeOwned;
@@ -132,6 +132,13 @@ struct FeedStateRow {
     polls: u32,
     polled_at: Option<String>,
     flag: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BackupRow {
+    last_attempt_at: String,
+    last_success_at: Option<String>,
+    last_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -439,6 +446,29 @@ impl Storage for D1Storage {
     async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool> {
         let rows: Vec<IdRow> = self.query(sql::REMOVE_PICK_DEADLINE, &[num(season.0), num(user.0)]).await?;
         Ok(!rows.is_empty())
+    }
+
+    async fn backup_status(&self) -> Result<Option<BackupStatus>> {
+        let rows: Vec<BackupRow> = self.query(sql::BACKUP_STATUS, &[]).await?;
+        rows.into_iter()
+            .next()
+            .map(|r| {
+                Ok(BackupStatus {
+                    last_attempt: time(&r.last_attempt_at)?,
+                    last_success: r.last_success_at.as_deref().map(time).transpose()?,
+                    last_error: r.last_error,
+                })
+            })
+            .transpose()
+    }
+
+    async fn record_backup(&self, attempted: Timestamp, outcome: core::result::Result<Timestamp, &str>) -> Result<()> {
+        let (succeeded, error) = match outcome {
+            Ok(at) => (JsValue::from_str(&sql::stamp(at)), JsValue::NULL),
+            Err(e) => (JsValue::NULL, JsValue::from_str(e)),
+        };
+        let args = [sql::stamp(attempted).into(), succeeded, error];
+        self.0.prepare(sql::RECORD_BACKUP).bind(&args)?.run().await.map(drop)
     }
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64> {

@@ -94,6 +94,14 @@ pub struct FeatureRequest {
     pub ingested_at: Option<String>,
 }
 
+/// How the nightly backup last went. `last_success` survives later failures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupStatus {
+    pub last_attempt: Timestamp,
+    pub last_success: Option<Timestamp>,
+    pub last_error: Option<String>,
+}
+
 /// A player's own pick deadline for a season, later than the season's lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PickDeadline {

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use pickem_core::sql;
 use pickem_core::{
-    email_hash, Archive, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
+    email_hash, Archive, BackupStatus,EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
     SlotSource, SeasonDoc, Storage, Team, TeamId, TeamSeasonId, User, UserId,
 };
 use rusqlite::types::{Type, Value};
@@ -264,6 +264,26 @@ impl Storage for SqliteStorage {
 
     async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool, Self::Error> {
         Ok(self.conn.query_row(sql::REMOVE_PICK_DEADLINE, params![season.0, user.0], |_| Ok(())).optional()?.is_some())
+    }
+
+    async fn backup_status(&self) -> Result<Option<BackupStatus>, Self::Error> {
+        self.conn
+            .query_row(sql::BACKUP_STATUS, [], |r| {
+                Ok(BackupStatus {
+                    last_attempt: timestamp(r, 0)?,
+                    last_success: r.get::<_, Option<String>>(1)?.map(|_| timestamp(r, 1)).transpose()?,
+                    last_error: r.get(2)?,
+                })
+            })
+            .optional()
+    }
+
+    async fn record_backup(&self, attempted: Timestamp, outcome: Result<Timestamp, &str>) -> Result<(), Self::Error> {
+        let (succeeded, error) = match outcome {
+            Ok(at) => (Some(sql::stamp(at)), None),
+            Err(e) => (None, Some(e)),
+        };
+        self.conn.execute(sql::RECORD_BACKUP, params![sql::stamp(attempted), succeeded, error]).map(drop)
     }
 
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error> {

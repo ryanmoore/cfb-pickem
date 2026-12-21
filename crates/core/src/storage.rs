@@ -5,7 +5,7 @@
 //! Because both sit behind this one trait, the two build paths differ only in
 //! their adapter — there is no second copy of the rules to drift.
 
-use crate::model::{EmailHash, Event, FeatureRequest, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
+use crate::model::{BackupStatus, EmailHash, Event, FeatureRequest, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
 use jiff::Timestamp;
 use crate::season_doc::SeasonDoc;
 
@@ -125,6 +125,13 @@ pub trait Storage {
 
     /// Remove a player's personal pick deadline; `false` when they had none.
     async fn remove_pick_deadline(&self, season: SeasonId, user: UserId) -> Result<bool, Self::Error>;
+
+    /// The latest backup record, or `None` before the first run.
+    async fn backup_status(&self) -> Result<Option<BackupStatus>, Self::Error>;
+
+    /// Record a backup run begun at `attempted`: finished at the time in `Ok`,
+    /// or failed with the error in `Err`, which leaves the last success as it was.
+    async fn record_backup(&self, attempted: Timestamp, outcome: Result<Timestamp, &str>) -> Result<(), Self::Error>;
 
     /// Record a winner and bump the season's generation in one transaction.
     async fn record_result(&self, season: SeasonId, result: GameResult) -> Result<u64, Self::Error>;

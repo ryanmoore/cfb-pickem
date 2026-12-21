@@ -218,6 +218,13 @@ pub const RESERVE_FEED_CALL: &str = "INSERT INTO feed_call (month, calls, last_c
      WHERE calls < ?3 AND last_call_at <= ?4
      RETURNING calls";
 
+pub const BACKUP_STATUS: &str = "SELECT last_attempt_at, last_success_at, last_error FROM backup_status WHERE id = 1";
+
+/// Parameters: attempt time, success time (null for a failed run, which keeps the earlier one), error (null after a success).
+pub const RECORD_BACKUP: &str = "INSERT INTO backup_status (id, last_attempt_at, last_success_at, last_error) VALUES (1, ?1, ?2, ?3)
+     ON CONFLICT (id) DO UPDATE SET last_attempt_at = excluded.last_attempt_at,
+         last_success_at = COALESCE(excluded.last_success_at, last_success_at), last_error = excluded.last_error";
+
 /// Parameters: game.
 pub const DELETE_RESULT: &str = "DELETE FROM game_result WHERE game_id = ?1";
 

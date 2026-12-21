@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use jiff::Timestamp;
 use pickem_core::api::{route, Identity, Reply, Request as ApiRequest};
+use pickem_core::backup::truncate;
 use pickem_core::results_feed::{refresh, Trigger};
+use pickem_core::Storage;
 use worker::{
     console_error, console_log, event, Context, Date, Env, Headers, Request, Response, Result, ScheduleContext,
     ScheduledEvent,
@@ -96,17 +98,30 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 }
 
-/// A failed backup panics so the invocation shows as failed in the dashboard;
-/// returning normally would make a lapsed backup look like a successful one.
+/// The outcome of a backup is recorded in D1 either way. A failed one panics so
+/// the invocation shows as failed in the dashboard; returning normally would
+/// make a lapsed backup look like a successful one.
 #[event(scheduled)]
 async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     if event.cron() == RESULTS_CRON {
         poll_results(&env).await;
         return;
     }
-    if let Err(e) = backup::run(&env, now()).await {
-        console_error!("backup failed: {e}");
-        panic!("backup failed: {e}");
+    let attempted = now();
+    let result = backup::run(&env, attempted).await;
+    let error = result.as_ref().err().map(|e| truncate(&e.to_string()));
+    match env.d1("DB") {
+        Ok(db) => {
+            let outcome = error.as_deref().map_or_else(|| Ok(now()), Err);
+            if let Err(e) = d1::D1Storage(db).record_backup(attempted, outcome).await {
+                console_error!("recording the backup outcome failed: {e}");
+            }
+        }
+        Err(e) => console_error!("recording the backup outcome failed: {e}"),
+    }
+    if let Some(error) = error {
+        console_error!("backup failed: {error}");
+        panic!("backup failed: {error}");
     }
 }
 
