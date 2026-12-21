@@ -12,6 +12,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::access::Subject;
+use crate::backup;
 use crate::bracket::Bracket;
 use crate::history::{self, Finish, Place};
 use crate::model::{
@@ -282,12 +283,13 @@ pub async fn route<S: Storage, F: ResultsFeed>(
         ("DELETE", ["api", "admin", "seasons", year, "draft"]) => delete_draft(storage, year, req, key).await,
         ("POST", ["api", "feed", "refresh"]) => refresh_results(storage, feed, identity, key, now).await,
         ("GET", ["api", "admin", "seasons", year, "feed"]) => feed_progress(storage, year, req, key, now).await,
+        ("GET", ["api", "health", "backup"]) => backup_health(storage, now).await,
         ("GET", ["api", "requests"]) => my_requests(storage, identity, key).await,
         ("POST", ["api", "requests"]) => add_request(storage, req, key, now).await,
         ("GET", ["api", "admin", "requests"]) => all_requests(storage, false, req, key).await,
         ("GET", ["api", "admin", "requests", "new"]) => all_requests(storage, true, req, key).await,
         ("POST", ["api", "admin", "requests", id, "ingest"]) => ingest_request(storage, id, req, key, now).await,
-        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "feed", "refresh"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
+        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "health", "backup"] | ["api", "feed", "refresh"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
         | (_, ["api", "admin", "requests"] | ["api", "admin", "requests", "new"] | ["api", "admin", "requests", _, "ingest"])
         | (_, ["api", "admin", "seasons", _, "games", _, "result"] | ["api", "admin", "seasons", _, "feed"])
         | (_, ["api", "admin", "seasons", _, "pick-deadlines"] | ["api", "admin", "seasons", _, "pick-deadlines", _])
@@ -296,6 +298,17 @@ pub async fn route<S: Storage, F: ResultsFeed>(
         }
         _ => Ok(Reply::error(404, "not found")),
     }
+}
+
+/// Open to anyone so a plain HTTP monitor can poll it; it says only when the
+/// nightly backup last ran and last succeeded, and answers 503 unless the last
+/// success is recent.
+async fn backup_health<S: Storage>(storage: &S, now: Timestamp) -> Result<Reply, S::Error> {
+    let status = storage.backup_status().await?;
+    let last_success = status.as_ref().and_then(|s| s.last_success);
+    let ok = backup::is_fresh(last_success, now);
+    let body = serde_json::json!({ "last_success": last_success, "last_attempt": status.map(|s| s.last_attempt), "ok": ok });
+    Ok(Reply::json(if ok { 200 } else { 503 }, &body))
 }
 
 async fn caller<S: Storage>(
