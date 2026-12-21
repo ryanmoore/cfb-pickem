@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use pickem_core::results_feed::same_school;
+use pickem_core::sql::stamp;
 use pickem_core::season_doc::{valid_color, GameEntry, NewTeam, SeasonDoc, SlotEntry, TeamEntry, REVIEW};
 use pickem_core::{Event, PlayoffFormat, Team};
 use serde::Deserialize;
@@ -156,12 +157,11 @@ pub fn draft(response: &str, events: &[Event], teams: &[Team], source_teams: Opt
     let mut matched_teams = BTreeSet::new();
     for g in &games {
         let notes = g.notes.clone().unwrap_or_default();
-        let kickoff = g
-            .start_date
-            .parse::<Timestamp>()
-            .map_err(|e| format!("game {}: bad startDate {:?}: {e}", g.id, g.start_date))?
-            .strftime("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
+        let kickoff = stamp(
+            g.start_date
+                .parse::<Timestamp>()
+                .map_err(|e| format!("game {}: bad startDate {:?}: {e}", g.id, g.start_date))?,
+        );
         let playoff = is_playoff(&notes);
 
         let (bowl, name) = if playoff && notes.contains("First Round") {
