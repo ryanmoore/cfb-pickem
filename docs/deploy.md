@@ -83,8 +83,9 @@ be triggered by hand, so check the first scheduled run in the Logs tab. The
 export call to the D1 REST API and its polling loop are **unverified**. A
 failed backup fails the invocation.
 
-The export is polled every 5 seconds for at most 36 polls (three minutes); any
-status other than `active` or `complete` fails at once. Each run records its
+The export is polled every 5 seconds for at most 36 polls (three minutes); an
+`error` status fails at once, and a run that never completes fails with the
+last status it saw. Each run records its
 attempt, last success and last error in D1. `GET /api/health/backup` is public
 and returns `{last_success, last_attempt, ok}`: 200 when the last success is
 under 36 hours old, else 503, so an HTTP monitor can alert on it.

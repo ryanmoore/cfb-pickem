@@ -27,13 +27,15 @@ pub enum Step {
 }
 
 /// What to do after the `polls_made`th answer, `result` being the export object the API returned.
-/// Only `active` is in progress; every other status that is not `complete` fails at once.
+/// `error` and an answer with no status fail at once. Any other status waits,
+/// because the API does not document its in-progress value; when the budget
+/// runs out the failure carries the last answer, so an unexpected status shows.
 pub fn step(polls_made: u32, result: &Value) -> Step {
     match result.get("status").and_then(Value::as_str) {
         Some("complete") => Step::Complete,
-        Some("active") if polls_made >= MAX_POLLS => Step::Fail(format!("export still active after {MAX_POLLS} polls")),
-        Some("active") => Step::Wait,
-        _ => Step::Fail(format!("export status is not usable: {}", excerpt(result))),
+        Some("error") | None => Step::Fail(format!("export failed: {}", excerpt(result))),
+        Some(_) if polls_made >= MAX_POLLS => Step::Fail(format!("export not complete after {MAX_POLLS} polls: {}", excerpt(result))),
+        Some(_) => Step::Wait,
     }
 }
 
@@ -69,17 +71,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Catches an unknown status being read as "still running" again, and a
-    /// poll budget that stops being enforced.
+    /// Catches an error or a status-less answer being polled to the end, the
+    /// poll budget not being enforced, and a timeout that hides the last status.
     #[test]
-    fn only_active_waits_and_everything_unknown_fails() {
+    fn errors_fail_at_once_and_a_spent_budget_names_the_last_status() {
         let at = |polls, v: Value| step(polls, &v);
         assert_eq!(at(1, json!({"status": "active"})), Step::Wait);
-        assert_eq!(at(MAX_POLLS - 1, json!({"status": "active"})), Step::Wait);
-        assert!(matches!(at(MAX_POLLS, json!({"status": "active"})), Step::Fail(m) if m.contains("still active")));
+        assert_eq!(at(MAX_POLLS - 1, json!({"status": "queued"})), Step::Wait);
+        assert!(matches!(at(MAX_POLLS, json!({"status": "queued"})), Step::Fail(m) if m.contains("queued")));
         assert_eq!(at(MAX_POLLS, json!({"status": "complete"})), Step::Complete);
-        for odd in [json!({"status": "error", "error": "boom"}), json!({"status": "cancelled"}), json!({"status": "ACTIVE"}), json!({"status": 3}), json!({})] {
-            assert!(matches!(at(1, odd), Step::Fail(_)));
+        for bad in [json!({"status": "error", "error": "boom"}), json!({"status": 3}), json!({})] {
+            assert!(matches!(at(1, bad), Step::Fail(_)));
         }
     }
 
