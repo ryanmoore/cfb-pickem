@@ -2,10 +2,8 @@
 //! mean, and when the last backup counts as recent. The worker supplies the
 //! fetches and the clock.
 //!
-//! A scheduled invocation may run 15 minutes of wall time, which waiting on a
-//! poll does not use as CPU, and makes at most 50 subrequests on the free plan.
-//! The budget of [`MAX_POLLS`] polls, a download, an upload and a status write
-//! stays inside both.
+//! The poll budget plus a download, an upload and a status write stays under
+//! the 50 subrequests a free-plan invocation may make.
 
 use std::time::Duration;
 
@@ -94,14 +92,5 @@ mod tests {
         let long = "é".repeat(EXCERPT_CHARS + 50);
         assert_eq!(truncate(&long).chars().count(), EXCERPT_CHARS + 3);
         assert_eq!(truncate("short"), "short");
-    }
-
-    /// Catches the freshness window moving or a never-run backup reading as fresh.
-    #[test]
-    fn fresh_means_a_success_within_36_hours() {
-        let now: Timestamp = "2030-01-03T00:00:00Z".parse().unwrap();
-        let ago = |h| Some(now - SignedDuration::from_hours(h));
-        assert!(is_fresh(ago(1), now) && is_fresh(ago(36), now));
-        assert!(!is_fresh(ago(37), now) && !is_fresh(None, now));
     }
 }

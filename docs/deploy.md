@@ -87,8 +87,7 @@ The export is polled every 5 seconds for at most 36 polls (three minutes); any
 status other than `active` or `complete` fails at once. Each run records its
 attempt, last success and last error in D1. `GET /api/health/backup` is public
 and returns `{last_success, last_attempt, ok}`: 200 when the last success is
-under 36 hours old, else 503, so an HTTP monitor can alert on it. Dumps are
-written by a single PUT, so a failed run leaves no partial object.
+under 36 hours old, else 503, so an HTTP monitor can alert on it.
 
 ## 5. Deploy
 
