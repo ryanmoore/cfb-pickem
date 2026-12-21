@@ -85,6 +85,7 @@ fn only_an_admin_reads_the_error() {
     };
     assert_eq!(detail(Identity::Anonymous).0, 401);
     assert_eq!(detail(Identity::Email("bo@example.com")).0, 403);
+    assert_eq!(detail(Identity::Automation).0, 403);
     let (status, body) = detail(Identity::Email("ann@example.com"));
     assert_eq!((status, &body["backup"]["last_error"]), (200, &json!("S3 PUT answered 403")));
 }

@@ -314,7 +314,7 @@ async fn backup_health<S: Storage>(storage: &S, now: Timestamp) -> Result<Reply,
 
 /// The last backup run in full, error text included; `null` before the first run.
 async fn backup_detail<S: Storage>(storage: &S, req: &Request<'_>, email_key: &[u8]) -> Result<Reply, S::Error> {
-    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+    if let Err(reply) = require_admin(storage, req.identity, email_key).await? {
         return Ok(reply);
     }
     let status = storage.backup_status().await?;
