@@ -217,6 +217,10 @@ export const applyDraft = (year: number, doc: string) => adminCall<{ summary: Lo
 export const publishDraft = (year: number) => adminCall<unknown>("POST", `${year}/publish`);
 export const deleteDraft = (year: number) => adminCall<unknown>("DELETE", `${year}/draft`);
 
+/** Admins only; `backup` is null before the first run. */
+export type BackupRun = { last_attempt: string; last_success: string | null; last_error: string | null };
+export const fetchBackup = () => get<{ backup: BackupRun | null }>("/api/admin/backup").then((r) => r.backup);
+
 export type FeatureRequest = { id: number; display_name: string; body: string; created_at: string; ingested_at: string | null };
 
 export const fetchMyRequests = () => get<{ requests: FeatureRequest[] }>("/api/requests").then((r) => r.requests);

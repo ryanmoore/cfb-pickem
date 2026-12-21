@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 use pickem_core::api::{route, Identity, Request};
-use pickem_core::Storage;
+use pickem_core::{email_hash, Storage};
 use pickem_devserver::feed::FileFeed;
 use pickem_devserver::{create, SqliteStorage};
 use serde_json::{json, Value};
@@ -63,6 +63,30 @@ fn a_failure_after_a_success_keeps_the_success_time_and_moves_the_attempt() {
     assert_eq!(health(&db, "2030-01-03T10:00:00Z").0, 503);
     let stored = pollster::block_on(db.backup_status()).unwrap().unwrap();
     assert_eq!(stored.last_error.as_deref(), Some("S3 PUT answered 403"));
+}
+
+/// Catches the error text being readable without an admin login, or not at all by an admin.
+#[test]
+fn only_an_admin_reads_the_error() {
+    let db = create(std::path::Path::new(":memory:")).unwrap();
+    db.conn
+        .execute_batch(&format!(
+            "INSERT INTO app_user (id, email_hash, display_name, is_admin, created_at) VALUES
+               (1, '{}', 'Ann', 1, 't'), (2, '{}', 'Bo', 0, 't');",
+            email_hash(b"k", "ann@example.com"),
+            email_hash(b"k", "bo@example.com")
+        ))
+        .unwrap();
+    record(&db, "2030-01-01T09:00:00Z", Err("S3 PUT answered 403"));
+    let detail = |identity| {
+        let req = Request { method: "GET", path: "/api/admin/backup", identity, content_type: None, origin: None, host: Some("pool.test"), body: b"" };
+        let reply = pollster::block_on(route(&db, None::<&FileFeed>, &req, b"k", at("2030-01-01T10:00:00Z"))).unwrap();
+        (reply.status, serde_json::from_str::<Value>(&reply.body).unwrap())
+    };
+    assert_eq!(detail(Identity::Anonymous).0, 401);
+    assert_eq!(detail(Identity::Email("bo@example.com")).0, 403);
+    let (status, body) = detail(Identity::Email("ann@example.com"));
+    assert_eq!((status, &body["backup"]["last_error"]), (200, &json!("S3 PUT answered 403")));
 }
 
 /// Catches a first-ever failure being stored as a success, and a later success not clearing the error.

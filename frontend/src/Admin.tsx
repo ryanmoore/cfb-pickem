@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchMe, fetchFeed, fetchGames, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, clearResult, recordResult, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type FeedGameState, type LoadSummary, type Season } from "./api";
+import { applyDraft, deleteDraft, dryRunDraft, fetchAllRequests, fetchBackup, fetchMe, fetchFeed, fetchGames, fetchPickDeadlines, fetchProgress, ingestRequest, publishDraft, clearResult, recordResult, removePickDeadline, setPickDeadline, type AdminResult, type FeatureRequest, type FeedGameState, type LoadSummary, type Season } from "./api";
 import { documentYear, localInput } from "./admin";
 import { Cells } from "./picks/Cells";
 import { toGames } from "./picks/model";
@@ -328,6 +328,18 @@ function Requests() {
   );
 }
 
+/** One line on the nightly backup; a failed read drops only the line. */
+function BackupLine() {
+  const { data } = useQuery({ queryKey: ["admin-backup"], queryFn: fetchBackup });
+  if (data === undefined) return null;
+  const when = (t: string | null) => (t ? new Date(t).toLocaleString() : "never");
+  return (
+    <p className="feedline">
+      Last backup: {when(data?.last_success ?? null)}.{data?.last_error && ` The latest attempt failed: ${data.last_error}`}
+    </p>
+  );
+}
+
 const TABS = ["results", "deadlines", "seasons", "requests"] as const;
 const LABELS = { results: "Results", deadlines: "Deadlines", seasons: "Seasons", requests: "Requests" };
 
@@ -341,6 +353,7 @@ export function Admin() {
   return (
     <div className="picks admin narrow">
       <h2 className="label">Admin</h2>
+      <BackupLine />
       <Tabs tabs={TABS} name="Admin" tab={tab} labels={LABELS} onChoose={(t) => { showTab(t, TABS); setTab(t); }} />
       {tab === "results" && <Results />}
       {tab === "deadlines" && <Deadlines />}

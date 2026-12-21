@@ -284,12 +284,13 @@ pub async fn route<S: Storage, F: ResultsFeed>(
         ("POST", ["api", "feed", "refresh"]) => refresh_results(storage, feed, identity, key, now).await,
         ("GET", ["api", "admin", "seasons", year, "feed"]) => feed_progress(storage, year, req, key, now).await,
         ("GET", ["api", "health", "backup"]) => backup_health(storage, now).await,
+        ("GET", ["api", "admin", "backup"]) => backup_detail(storage, req, key).await,
         ("GET", ["api", "requests"]) => my_requests(storage, identity, key).await,
         ("POST", ["api", "requests"]) => add_request(storage, req, key, now).await,
         ("GET", ["api", "admin", "requests"]) => all_requests(storage, false, req, key).await,
         ("GET", ["api", "admin", "requests", "new"]) => all_requests(storage, true, req, key).await,
         ("POST", ["api", "admin", "requests", id, "ingest"]) => ingest_request(storage, id, req, key, now).await,
-        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "health", "backup"] | ["api", "feed", "refresh"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
+        (_, ["api", "me" | "seasons" | "history" | "requests"] | ["api", "health", "backup"] | ["api", "admin", "backup"] | ["api", "feed", "refresh"] | ["api", "seasons", _, "standings" | "games" | "picks" | "progress"])
         | (_, ["api", "admin", "requests"] | ["api", "admin", "requests", "new"] | ["api", "admin", "requests", _, "ingest"])
         | (_, ["api", "admin", "seasons", _, "games", _, "result"] | ["api", "admin", "seasons", _, "feed"])
         | (_, ["api", "admin", "seasons", _, "pick-deadlines"] | ["api", "admin", "seasons", _, "pick-deadlines", _])
@@ -309,6 +310,15 @@ async fn backup_health<S: Storage>(storage: &S, now: Timestamp) -> Result<Reply,
     let ok = backup::is_fresh(last_success, now);
     let body = serde_json::json!({ "last_success": last_success, "last_attempt": status.map(|s| s.last_attempt), "ok": ok });
     Ok(Reply::json(if ok { 200 } else { 503 }, &body))
+}
+
+/// The last backup run in full, error text included; `null` before the first run.
+async fn backup_detail<S: Storage>(storage: &S, req: &Request<'_>, email_key: &[u8]) -> Result<Reply, S::Error> {
+    if let Err(reply) = require_admin_or_automation(storage, req, email_key).await? {
+        return Ok(reply);
+    }
+    let status = storage.backup_status().await?;
+    Ok(Reply::json(200, &serde_json::json!({ "backup": status.map(|s| serde_json::json!({ "last_attempt": s.last_attempt, "last_success": s.last_success, "last_error": s.last_error })) })))
 }
 
 async fn caller<S: Storage>(
