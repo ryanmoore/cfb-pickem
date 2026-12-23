@@ -20,7 +20,7 @@
 /* Two columns at most: in the page's 64rem, a third cuts school names short beside a score. */
 @media (min-width: 720px) { .ep-games { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* A game tile: one header line over two team columns. Header, team line and
+/* A game tile: a header over two team columns. The team line and
    rows have fixed heights, so row n on the left is level with row n on the right. */
 .ep-tile { --row: 27px; scroll-margin-top: 6.5rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 0 var(--line); }
 .ep-tile:target { box-shadow: 0 0 0 3px var(--gold); }
@@ -28,6 +28,10 @@
 .ep-info { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; background: var(--sand); white-space: nowrap; }
 .ep-info .bowl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 800 0.92rem var(--round); }
 .ep-info .when { flex: none; font-size: 0.76rem; color: var(--muted); }
+@media (max-width: 719px) {
+  .ep-info { flex-wrap: wrap; height: auto; padding-block: 4px; row-gap: 1px; }
+  .ep-info .when { order: 1; flex-basis: 100%; }
+}
 .ep-state { flex: none; padding: 2px 8px; border-radius: 999px; font: 800 0.7rem var(--round); color: #fff; }
 .ep-state.live { background: var(--cran); }
 .ep-state.final { background: var(--turf-dk); }

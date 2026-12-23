@@ -38,9 +38,7 @@ function Tile({ game, games, state, players, max }: { game: ApiGame; games: ApiG
         <b className="bowl" title={game.name}>{game.name}</b>
         {state === "live" && <span className="ep-state live">● Underway</span>}
         {state === "final" && <span className="ep-state final">Final</span>}
-        {state === "next" && (
-          <span className="when">{formatWhen(game.kickoff_at)}{game.fixed_wager !== null && ` · worth ${game.fixed_wager}`}</span>
-        )}
+        <span className="when">{formatWhen(game.kickoff_at)}{state === "next" && game.fixed_wager !== null && ` · worth ${game.fixed_wager}`}</span>
       </div>
       {gameSides(game, players).map(({ slot, status, rows, total }, i) => {
         const name = slotName(slot, games);
@@ -68,7 +66,7 @@ function PlayoffTile({ game, field, state, players }: { game: ApiGame; field: Fi
         <span className="ep-state po">Playoff</span>
         {state === "live" && <span className="ep-state live">● Underway</span>}
         {state === "final" && <span className="ep-state final">Final</span>}
-        {state === "next" && <span className="when">{formatWhen(game.kickoff_at)}</span>}
+        <span className="when">{formatWhen(game.kickoff_at)}</span>
       </div>
       {[bg.a, bg.b].map((r, i) => {
         const team = resolve(field, r);
