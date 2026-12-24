@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use pickem_core::sql;
 use pickem_core::{
-    email_hash, Archive, BackupStatus, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
+    email_hash, Archive, BackupStatus, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickChanges, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffStatus, ResultSource, SeasonId, Season, SlotId, TeamSeason,
     SlotSource, SeasonDoc, Storage, Team, TeamId, TeamSeasonId, User, UserId,
 };
 use rusqlite::types::{Type, Value};
@@ -191,21 +191,23 @@ impl Storage for SqliteStorage {
         self.conn.query_row(sql::PICKS_VERSION, params![user.0, season.0], |r| r.get(0))
     }
 
-    async fn replace_picks(
+    async fn save_picks(
         &self,
         user: UserId,
         season: SeasonId,
-        picks: &[Pick],
-        ranks: &[PlayoffRank],
-        playoff: PlayoffSave,
+        changes: &PickChanges,
         version: &str,
-        base: Option<&str>,
+        base: &str,
     ) -> Result<Option<u64>, Self::Error> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(sql::DELETE_PICKS, params![user.0, season.0, base])?;
-        tx.execute(sql::DELETE_RANKS, params![user.0, season.0, base])?;
-        tx.execute(sql::INSERT_PICKS, params![user.0, season.0, version, sql::json(&picks)])?;
-        tx.execute(sql::INSERT_RANKS, params![user.0, season.0, version, sql::json(&ranks)])?;
+        let write = |statement: &str, rows: String| tx.execute(statement, params![user.0, season.0, version, base, rows]);
+        write(sql::VACATE_PICKS, sql::json(&changes.moved_games))?;
+        write(sql::VACATE_RANKS, sql::json(&changes.moved_teams))?;
+        write(sql::UPSERT_PICKS, sql::json(&changes.picks))?;
+        write(sql::UPSERT_RANKS, sql::json(&changes.ranks))?;
+        write(sql::DELETE_PICKS, sql::json(&changes.removed_games))?;
+        write(sql::DELETE_RANKS, sql::json(&changes.removed_teams))?;
+        let playoff = changes.playoff;
         tx.execute(sql::SAVE_PLAYOFF_STATUS, params![user.0, season.0, version, playoff.changed, playoff.done])?;
         let generation = tx
             .query_row(sql::BUMP_GENERATION_FOR_PICKS, params![season.0, user.0, version], |r| r.get(0))

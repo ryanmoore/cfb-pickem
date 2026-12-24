@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::access::Subject;
@@ -22,7 +22,7 @@ use crate::model::{
 use crate::season_doc::{load_season, LoadError, SeasonDoc};
 use crate::results_feed::{next_poll, refresh, SeasonData, ResultsFeed, Trigger, CALLS_PER_MONTH};
 use crate::scoring::{playoff_units, rank_ties, standings, validate_confidence_permutation, validate_ranking};
-use crate::storage::{Archive, Storage};
+use crate::storage::{Archive, PickChanges, Storage};
 
 pub struct Reply {
     pub status: u16,
@@ -874,33 +874,50 @@ async fn put_picks<S: Storage>(
     if !problems.is_empty() {
         return Ok(Reply::json(422, &serde_json::json!({ "error": "invalid picks", "problems": problems })));
     }
-    let version = now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    let base = body.base_version.as_ref().map(|v| v.as_deref().unwrap_or(""));
+    // Read ahead of the rows the changes are worked out from: the write is
+    // refused if the version has moved since, so it never applies a stale difference.
+    let current = storage.picks_version(user.id, season.id).await?;
+    let expected = current.as_deref().unwrap_or("");
+    if body.base_version.as_ref().is_some_and(|b| b.as_deref().unwrap_or("") != expected) {
+        return picks_conflict(storage, season.id, user.id).await;
+    }
+    let stored = storage.picks_for_player(user.id, season.id).await?;
+    let stored_ranks = storage.playoff_ranks_for_player(user.id, season.id).await?;
+    let was_done = playoff_done(storage, season.id, user.id).await?;
     // Saves are debounced, so several quick moves arrive as one save: this
     // counts saves that changed the ranking, not individual moves.
-    let mine = |all: &[PlayoffRank]| -> BTreeSet<_> { all.iter().map(|r| (r.team_season_id.0, r.rank)).collect() };
-    let stored = mine(&storage.playoff_ranks_for_player(user.id, season.id).await?);
-    let changed = !stored.is_empty() && stored != mine(&ranks);
+    let order = |all: &[PlayoffRank]| -> BTreeSet<_> { all.iter().map(|r| (r.team_season_id.0, r.rank)).collect() };
+    let changed = !stored_ranks.is_empty() && order(&stored_ranks) != order(&ranks);
     let playoff = PlayoffSave { done: body.playoff_done && !teams.is_empty(), changed };
-    match storage.replace_picks(user.id, season.id, &picks, &ranks, playoff, &version, base).await? {
+    let Some(changes) = PickChanges::between(&stored, &stored_ranks, was_done, &picks, &ranks, playoff) else {
+        return Ok(Reply::json(200, &serde_json::json!({ "generation": season.generation, "version": current })));
+    };
+    // The version is the newest stamp on any row, so a new one must sort after
+    // the old even when this clock is behind the one that wrote it.
+    let after = expected.parse::<Timestamp>().ok().and_then(|t| t.checked_add(SignedDuration::from_millis(1)).ok());
+    let version = after.map_or(now, |t| t.max(now)).strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    match storage.save_picks(user.id, season.id, &changes, &version, expected).await? {
         Some(generation) => Ok(Reply::json(200, &serde_json::json!({ "generation": generation, "version": version }))),
-        None => {
-            let all = storage.picks_for_player(user.id, season.id).await?;
-            let all_ranks = storage.playoff_ranks_for_player(user.id, season.id).await?;
-            let version = storage.picks_version(user.id, season.id).await?;
-            let playoff_done = playoff_done(storage, season.id, user.id).await?;
-            Ok(Reply::json(
-                412,
-                &serde_json::json!({
-                    "error": "picks changed since your copy",
-                    "version": version,
-                    "playoff_done": playoff_done,
-                    "picks": pick_views(&all, user.id),
-                    "playoff": rank_views(&all_ranks, user.id),
-                }),
-            ))
-        }
+        None => picks_conflict(storage, season.id, user.id).await,
     }
+}
+
+/// The refusal of a save made from an out-of-date set, carrying the current one.
+async fn picks_conflict<S: Storage>(storage: &S, season: SeasonId, user: UserId) -> Result<Reply, S::Error> {
+    let version = storage.picks_version(user, season).await?;
+    let all = storage.picks_for_player(user, season).await?;
+    let all_ranks = storage.playoff_ranks_for_player(user, season).await?;
+    let playoff_done = playoff_done(storage, season, user).await?;
+    Ok(Reply::json(
+        412,
+        &serde_json::json!({
+            "error": "picks changed since your copy",
+            "version": version,
+            "playoff_done": playoff_done,
+            "picks": pick_views(&all, user),
+            "playoff": rank_views(&all_ranks, user),
+        }),
+    ))
 }
 
 /// Ask the feed for results if a game awaits one. Any player may; with no feed configured
@@ -1509,20 +1526,12 @@ mod tests {
         async fn picks_version(&self, user: UserId, _: SeasonId) -> Result<Option<String>, ()> {
             Ok(self.versions.borrow().get(&user.0).cloned())
         }
-        async fn replace_picks(
-            &self,
-            user: UserId,
-            _: SeasonId,
-            picks: &[Pick],
-            ranks: &[PlayoffRank],
-            playoff: PlayoffSave,
-            version: &str,
-            base: Option<&str>,
-        ) -> Result<Option<u64>, ()> {
+        async fn save_picks(&self, user: UserId, _: SeasonId, changes: &PickChanges, version: &str, base: &str) -> Result<Option<u64>, ()> {
             let mut versions = self.versions.borrow_mut();
-            if base.is_some_and(|b| b != versions.get(&user.0).map_or("", String::as_str)) {
+            if base != versions.get(&user.0).map_or("", String::as_str) {
                 return Ok(None);
             }
+            let playoff = changes.playoff;
             let mut status = self.status.borrow_mut();
             if !status.iter().any(|s| s.user_id == user) {
                 status.push(PlayoffStatus { user_id: user, done: false, moves: 0 });
@@ -1532,11 +1541,16 @@ mod tests {
             mine.moves += u32::from(playoff.changed);
             versions.insert(user.0, version.into());
             let mut all = self.picks.borrow_mut();
-            all.retain(|p| p.user_id != user);
-            all.extend_from_slice(picks);
-            let mut all_ranks = self.ranks.borrow_mut();
-            all_ranks.retain(|r| r.user_id != user);
-            all_ranks.extend_from_slice(ranks);
+            all.retain(|p| {
+                p.user_id != user || !(changes.removed_games.contains(&p.game_id) || changes.picks.iter().any(|n| n.game_id == p.game_id))
+            });
+            all.extend_from_slice(&changes.picks);
+            let mut ranks = self.ranks.borrow_mut();
+            ranks.retain(|r| {
+                r.user_id != user
+                    || !(changes.removed_teams.contains(&r.team_season_id) || changes.ranks.iter().any(|n| n.team_season_id == r.team_season_id))
+            });
+            ranks.extend_from_slice(&changes.ranks);
             self.generation.set(self.generation.get() + 1);
             Ok(Some(self.generation.get()))
         }

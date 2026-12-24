@@ -21,4 +21,4 @@ pub mod storage;
 pub use model::*;
 pub use scoring::{standings, validate_confidence_permutation, PermutationError, Standing};
 pub use season_doc::SeasonDoc;
-pub use storage::{Archive, Storage};
+pub use storage::{Archive, PickChanges, Storage};

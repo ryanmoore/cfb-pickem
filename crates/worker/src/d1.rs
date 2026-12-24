@@ -6,7 +6,7 @@
 use jiff::Timestamp;
 use pickem_core::sql;
 use pickem_core::{
-    Archive, BackupStatus, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffSave, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
+    Archive, BackupStatus, EmailHash, Event, EventId, FeatureRequest, FeedFlag, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PickChanges, PickDeadline, PlayoffFormat, PlayoffRank, PlayoffStatus, ResultSource, Season, SeasonId, SlotId,
     SlotSource, Storage, Team, TeamId, TeamSeason, TeamSeasonId, User, UserId, SeasonDoc,
 };
 use serde::de::DeserializeOwned;
@@ -258,7 +258,7 @@ impl D1Storage {
 
     /// Run `statements` as one transaction; the last must be the generation
     /// bump, whose row (absent when it matched no season, or
-    /// when a picks bump found the new set not written) is returned.
+    /// when a picks save wrote nothing) is returned.
     async fn batch_generation(&self, statements: Vec<D1PreparedStatement>) -> Result<Option<u64>> {
         let results = self.0.batch(statements).await?;
         let rows: Vec<GenerationRow> = results.last().ok_or_else(|| Error::RustError("empty batch".into()))?.results()?;
@@ -365,29 +365,30 @@ impl Storage for D1Storage {
         Ok(rows.into_iter().next().and_then(|r| r.version))
     }
 
-    async fn replace_picks(
+    async fn save_picks(
         &self,
         user: UserId,
         season: SeasonId,
-        picks: &[Pick],
-        ranks: &[PlayoffRank],
-        playoff: PlayoffSave,
+        changes: &PickChanges,
         version: &str,
-        base: Option<&str>,
+        base: &str,
     ) -> Result<Option<u64>> {
-        let base = base.map_or(JsValue::NULL, JsValue::from_str);
-        let guard = [num(user.0), num(season.0), base];
-        let rows = |json: String| [num(user.0), num(season.0), version.into(), json.into()];
-        let mut statements = vec![
-            self.0.prepare(sql::DELETE_PICKS).bind(&guard)?,
-            self.0.prepare(sql::DELETE_RANKS).bind(&guard)?,
-            self.0.prepare(sql::INSERT_PICKS).bind(&rows(sql::json(&picks)))?,
-            self.0.prepare(sql::INSERT_RANKS).bind(&rows(sql::json(&ranks)))?,
-        ];
+        let write = |statement: &str, rows: String| {
+            self.0.prepare(statement).bind(&[num(user.0), num(season.0), version.into(), base.into(), rows.into()])
+        };
+        let playoff = changes.playoff;
         let status = [num(user.0), num(season.0), version.into(), num(playoff.changed.into()), num(playoff.done.into())];
-        statements.push(self.0.prepare(sql::SAVE_PLAYOFF_STATUS).bind(&status)?);
         let bump = [num(season.0), num(user.0), version.into()];
-        statements.push(self.0.prepare(sql::BUMP_GENERATION_FOR_PICKS).bind(&bump)?);
+        let statements = vec![
+            write(sql::VACATE_PICKS, sql::json(&changes.moved_games))?,
+            write(sql::VACATE_RANKS, sql::json(&changes.moved_teams))?,
+            write(sql::UPSERT_PICKS, sql::json(&changes.picks))?,
+            write(sql::UPSERT_RANKS, sql::json(&changes.ranks))?,
+            write(sql::DELETE_PICKS, sql::json(&changes.removed_games))?,
+            write(sql::DELETE_RANKS, sql::json(&changes.removed_teams))?,
+            self.0.prepare(sql::SAVE_PLAYOFF_STATUS).bind(&status)?,
+            self.0.prepare(sql::BUMP_GENERATION_FOR_PICKS).bind(&bump)?,
+        ];
         self.batch_generation(statements).await
     }
 

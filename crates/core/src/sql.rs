@@ -107,79 +107,105 @@ pub const REMOVE_PICK_DEADLINE: &str =
 pub const PLAYOFF_RANKS_FOR_SEASON: &str = "SELECT user_id, team_season_id, rank
      FROM playoff_rank WHERE season_id = ?1 ORDER BY user_id, rank DESC";
 
-/// A player's version for a season: the timestamp every row of their picks and
-/// ranking carries, or nothing when they have neither.
-pub const PICKS_VERSION: &str = "SELECT max(updated_at) AS version FROM (
-         SELECT updated_at FROM pick WHERE user_id = ?1 AND season_id = ?2
-         UNION ALL
-         SELECT updated_at FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2)";
-
-/// Parameters: user, season, expected version. Deletes nothing unless the
-/// expectation is null (unconditional) or equals the player's current version
-/// (as in [`PICKS_VERSION`], the empty string when they have neither), so a
-/// refused save deletes from neither table.
-pub const DELETE_PICKS: &str = "DELETE FROM pick WHERE user_id = ?1 AND season_id = ?2
-     AND (?3 IS NULL OR ?3 = IFNULL((SELECT max(updated_at) FROM (
-         SELECT updated_at FROM pick WHERE user_id = ?1 AND season_id = ?2
-         UNION ALL
-         SELECT updated_at FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2)), ''))";
-
-/// Parameters as [`DELETE_PICKS`].
-pub const DELETE_RANKS: &str = "DELETE FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2
-     AND (?3 IS NULL OR ?3 = IFNULL((SELECT max(updated_at) FROM (
-         SELECT updated_at FROM pick WHERE user_id = ?1 AND season_id = ?2
-         UNION ALL
-         SELECT updated_at FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2)), ''))";
-
-/// True while no row of a player's season carries a version other than ?3. Two
-/// range seeks on the `updated_at` indexes stand in for `<>`, which would walk
-/// every row of the player's season; D1 bills rows scanned.
-macro_rules! no_other_version {
+/// The newest timestamp on a player's picks and ranking for a season (user
+/// `?1`, season `?2`), or the empty string when they have neither. Each `max`
+/// is one index seek; D1 bills rows scanned.
+macro_rules! version {
     () => {
-        "NOT EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at < ?3)
-       AND NOT EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at > ?3)
-       AND NOT EXISTS (SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at < ?3)
-       AND NOT EXISTS (SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at > ?3)"
+        "max(IFNULL((SELECT max(updated_at) FROM pick WHERE user_id = ?1 AND season_id = ?2), ''),
+             IFNULL((SELECT max(updated_at) FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2), ''))"
     };
 }
 
-/// Parameters: user, season, new version, the picks as a JSON array of
-/// [`crate::model::Pick`]s. Inserts only while no row of another version is
-/// left, so a refused delete stops the inserts too.
-pub const INSERT_PICKS: &str = concat!(
+pub const PICKS_VERSION: &str = concat!("SELECT NULLIF(", version!(), ", '') AS version");
+
+/// The guard of every statement of a save: user, season, new version, and the
+/// version the changes were worked out from. It holds while that is still the
+/// player's version, or once an earlier statement of the same batch has
+/// stamped a row with the new one, so a refused save writes nothing. A save
+/// with deletes must upsert a row first, or they would end its own guard.
+macro_rules! unchanged_since_read {
+    () => {
+        concat!(
+            "(?4 = ",
+            version!(),
+            " OR EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at = ?3
+                         UNION ALL
+                         SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at = ?3))"
+        )
+    };
+}
+
+/// Parameters as [`unchanged_since_read`], then the game ids, as a JSON array,
+/// whose confidence is about to change or whose pick is about to go. Lifts
+/// them out of the range of real values, so that values can trade places
+/// without ever colliding in the unique index.
+pub const VACATE_PICKS: &str = concat!(
+    "UPDATE pick SET confidence = confidence + 1000000, updated_at = ?3
+     WHERE user_id = ?1 AND season_id = ?2 AND game_id IN (SELECT value FROM json_each(?5)) AND ",
+    unchanged_since_read!()
+);
+
+/// As [`VACATE_PICKS`], for the ranks of the team ids.
+pub const VACATE_RANKS: &str = concat!(
+    "UPDATE playoff_rank SET rank = rank + 1000000, updated_at = ?3
+     WHERE user_id = ?1 AND season_id = ?2 AND team_season_id IN (SELECT value FROM json_each(?5)) AND ",
+    unchanged_since_read!()
+);
+
+/// Parameters as [`unchanged_since_read`], then the picks to write as a JSON
+/// array of [`crate::model::Pick`]s.
+pub const UPSERT_PICKS: &str = concat!(
     "INSERT INTO pick (user_id, game_id, season_id, slot_id, confidence, updated_at)
      SELECT ?1, json_extract(j.value, '$.game_id'), ?2, json_extract(j.value, '$.slot_id'),
             json_extract(j.value, '$.confidence'), ?3
-     FROM json_each(?4) j
+     FROM json_each(?5) j
      WHERE ",
-    no_other_version!()
+    unchanged_since_read!(),
+    " ON CONFLICT (user_id, game_id) DO UPDATE SET
+         slot_id = excluded.slot_id, confidence = excluded.confidence, updated_at = excluded.updated_at"
 );
 
-/// Parameters: user, season, new version, the ranking as a JSON array of
-/// [`crate::model::PlayoffRank`]s; guarded like [`INSERT_PICKS`].
-pub const INSERT_RANKS: &str = concat!(
+/// As [`UPSERT_PICKS`], for [`crate::model::PlayoffRank`]s.
+pub const UPSERT_RANKS: &str = concat!(
     "INSERT INTO playoff_rank (user_id, season_id, team_season_id, rank, updated_at)
      SELECT ?1, ?2, json_extract(j.value, '$.team_season_id'), json_extract(j.value, '$.rank'), ?3
-     FROM json_each(?4) j
+     FROM json_each(?5) j
      WHERE ",
-    no_other_version!()
+    unchanged_since_read!(),
+    " ON CONFLICT (user_id, team_season_id) DO UPDATE SET rank = excluded.rank, updated_at = excluded.updated_at"
+);
+
+/// Parameters as [`unchanged_since_read`], then the game ids to delete.
+pub const DELETE_PICKS: &str = concat!(
+    "DELETE FROM pick WHERE user_id = ?1 AND season_id = ?2 AND game_id IN (SELECT value FROM json_each(?5)) AND ",
+    unchanged_since_read!()
+);
+
+/// As [`DELETE_PICKS`], for the ranks of the team ids.
+pub const DELETE_RANKS: &str = concat!(
+    "DELETE FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND team_season_id IN (SELECT value FROM json_each(?5)) AND ",
+    unchanged_since_read!()
 );
 
 pub const PLAYOFF_STATUS_FOR_SEASON: &str =
     "SELECT user_id, playoff_done_at IS NOT NULL AS done, playoff_moves AS moves FROM player_season WHERE season_id = ?1 ORDER BY user_id";
 
 /// Parameters: user, season, new version, ranking changed (0 or 1), done (0 or 1).
-/// Writes only when the new set was; an earlier confirmation keeps its time.
+/// Writes only when the save did and the status differs; an earlier
+/// confirmation keeps its time.
 pub const SAVE_PLAYOFF_STATUS: &str = "INSERT INTO player_season (user_id, season_id, playoff_done_at, playoff_moves)
      SELECT ?1, ?2, CASE WHEN ?5 THEN ?3 END, ?4
-     WHERE EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at = ?3
+     WHERE (?4 OR ?5 OR EXISTS (SELECT 1 FROM player_season WHERE user_id = ?1 AND season_id = ?2))
+       AND EXISTS (SELECT 1 FROM pick WHERE user_id = ?1 AND season_id = ?2 AND updated_at = ?3
                    UNION ALL
                    SELECT 1 FROM playoff_rank WHERE user_id = ?1 AND season_id = ?2 AND updated_at = ?3)
      ON CONFLICT (user_id, season_id) DO UPDATE SET
          playoff_done_at = CASE WHEN ?5 THEN COALESCE(playoff_done_at, ?3) END,
-         playoff_moves = playoff_moves + ?4";
+         playoff_moves = playoff_moves + ?4
+     WHERE ?4 OR (playoff_done_at IS NOT NULL) <> ?5";
 
-/// Parameters: season, user, new version. Bumps only when the new set was written.
+/// Parameters: season, user, new version. Bumps only when the save wrote.
 pub const BUMP_GENERATION_FOR_PICKS: &str = "UPDATE season SET generation = generation + 1
      WHERE id = ?1 AND EXISTS (
          SELECT 1 FROM pick WHERE user_id = ?2 AND season_id = ?1 AND updated_at = ?3
@@ -331,10 +357,12 @@ pub const ALL: &[&str] = &[
     INGEST_FEATURE_REQUEST,
     PLAYOFF_RANKS_FOR_SEASON,
     PICKS_VERSION,
+    VACATE_PICKS,
+    VACATE_RANKS,
+    UPSERT_PICKS,
+    UPSERT_RANKS,
     DELETE_PICKS,
     DELETE_RANKS,
-    INSERT_PICKS,
-    INSERT_RANKS,
     PLAYOFF_STATUS_FOR_SEASON,
     SAVE_PLAYOFF_STATUS,
     BUMP_GENERATION_FOR_PICKS,

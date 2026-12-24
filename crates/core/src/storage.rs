@@ -5,9 +5,10 @@
 //! Because both sit behind this one trait, the two build paths differ only in
 //! their adapter — there is no second copy of the rules to drift.
 
-use crate::model::{BackupStatus, EmailHash, Event, FeatureRequest, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, User, UserId};
+use crate::model::{BackupStatus, EmailHash, Event, FeatureRequest, FeedState, FeedUpdate, Game, GameId, GameResult, GameSlot, Pick, PlayoffRank, PickDeadline, PlayoffSave, PlayoffStatus, Season, SeasonId, Team, TeamSeason, TeamSeasonId, User, UserId};
 use jiff::Timestamp;
 use crate::season_doc::SeasonDoc;
+use std::collections::HashSet;
 
 /// Several seasons' games, results, picks and rankings, as the per-season reads
 /// below would return them.
@@ -17,6 +18,64 @@ pub struct Archive {
     pub results: Vec<GameResult>,
     pub picks: Vec<Pick>,
     pub ranks: Vec<PlayoffRank>,
+}
+
+/// The rows one save of a player's season has to write.
+#[derive(Debug)]
+pub struct PickChanges {
+    /// Rows to insert or overwrite.
+    pub picks: Vec<Pick>,
+    pub ranks: Vec<PlayoffRank>,
+    /// Games whose stored confidence is given up, deleted games included.
+    pub moved_games: Vec<GameId>,
+    /// Teams whose stored rank is given up, removed teams included.
+    pub moved_teams: Vec<TeamSeasonId>,
+    pub removed_games: Vec<GameId>,
+    pub removed_teams: Vec<TeamSeasonId>,
+    pub playoff: PlayoffSave,
+}
+
+impl PickChanges {
+    /// What turns the stored set into the submitted one, or `None` when the
+    /// stored set already says the same. `playoff.done` differing from
+    /// `was_done` is a change too.
+    ///
+    /// A save must stamp a row for the player's version to move, so one that
+    /// only deletes or only changes `done` rewrites a row that stays.
+    pub fn between(
+        stored_picks: &[Pick],
+        stored_ranks: &[PlayoffRank],
+        was_done: bool,
+        picks: &[Pick],
+        ranks: &[PlayoffRank],
+        playoff: PlayoffSave,
+    ) -> Option<Self> {
+        let kept: HashSet<GameId> = picks.iter().map(|p| p.game_id).collect();
+        let teams: HashSet<TeamSeasonId> = ranks.iter().map(|r| r.team_season_id).collect();
+        let removed_games: Vec<GameId> = stored_picks.iter().map(|p| p.game_id).filter(|g| !kept.contains(g)).collect();
+        let removed_teams: Vec<TeamSeasonId> =
+            stored_ranks.iter().map(|r| r.team_season_id).filter(|t| !teams.contains(t)).collect();
+        let mut moved_games = removed_games.clone();
+        moved_games.extend(
+            stored_picks
+                .iter()
+                .filter(|s| picks.iter().any(|p| p.game_id == s.game_id && p.confidence != s.confidence))
+                .map(|s| s.game_id),
+        );
+        let mut write: Vec<Pick> = picks.iter().filter(|p| !stored_picks.contains(p)).copied().collect();
+        let mut write_ranks: Vec<PlayoffRank> = ranks.iter().filter(|r| !stored_ranks.contains(r)).copied().collect();
+        if write.is_empty() && write_ranks.is_empty() {
+            if removed_games.is_empty() && removed_teams.is_empty() && playoff.done == was_done {
+                return None;
+            }
+            write.extend(picks.first());
+            if write.is_empty() {
+                write_ranks.extend(ranks.first());
+            }
+        }
+        let moved_teams = write_ranks.iter().map(|r| r.team_season_id).chain(removed_teams.iter().copied()).collect();
+        Some(Self { picks: write, ranks: write_ranks, moved_games, moved_teams, removed_games, removed_teams, playoff })
+    }
 }
 
 /// Reads and writes the app needs.
@@ -69,24 +128,21 @@ pub trait Storage {
     /// they have neither.
     async fn picks_version(&self, user: UserId, season: SeasonId) -> Result<Option<String>, Self::Error>;
 
-    /// Replace a player's picks and playoff ranking for a season with a set
-    /// stamped `version`, atomically, and record what the save says about the
-    /// ranking (`playoff`). With `base` given, nothing changes
-    /// unless it is the player's current version (the empty string when they
-    /// have none); that is `Ok(None)`.
+    /// Write a player's changes for a season, stamped `version`, atomically,
+    /// and record what the save says about the ranking. Nothing changes unless
+    /// `base` is still the player's version (the empty string when they have
+    /// none); that is `Ok(None)`. `version` must sort after `base`.
     ///
     /// Returns the season's new generation, so the caller can use it
     /// directly for read-your-own-writes instead of re-reading the pointer,
     /// which may not have propagated yet.
-    async fn replace_picks(
+    async fn save_picks(
         &self,
         user: UserId,
         season: SeasonId,
-        picks: &[Pick],
-        ranks: &[PlayoffRank],
-        playoff: PlayoffSave,
+        changes: &PickChanges,
         version: &str,
-        base: Option<&str>,
+        base: &str,
     ) -> Result<Option<u64>, Self::Error>;
 
     /// Replace the draft season of `doc.year`, or create it, from a validated
