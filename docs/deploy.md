@@ -5,7 +5,8 @@ Site: `pickem.example.com` on a domain already in Cloudflare. Items marked
 the error is in the Worker's logs (dashboard: Compute > Workers & Pages >
 pickem > Logs) or the Actions run.
 
-Everything runs from `crates/worker` unless noted. Use `npx wrangler@4.152.0`.
+Everything runs from `crates/worker` unless noted; run `npm ci --ignore-scripts`
+there first for the locked `wrangler`.
 
 ## 1. Cloudflare account and API tokens
 
@@ -31,7 +32,7 @@ them in logs): `PICKEM_HOSTNAME`, the site's hostname; `S3_BUCKET`; and
 ## 2. D1
 
 ```sh
-npx wrangler@4.152.0 d1 create pickem
+npx wrangler d1 create pickem
 ```
 
 Put the printed `database_id` in `wrangler.toml`, in both `[[d1_databases]]`
@@ -103,10 +104,10 @@ prompts for each value, which keeps it out of shell history.
 
 ```sh
 openssl rand -hex 32    # the EMAIL_HASH_KEY; store it outside D1 and the backups first
-npx wrangler@4.152.0 secret put EMAIL_HASH_KEY
-npx wrangler@4.152.0 secret put AWS_ACCESS_KEY_ID
-npx wrangler@4.152.0 secret put AWS_SECRET_ACCESS_KEY
-npx wrangler@4.152.0 secret put D1_EXPORT_TOKEN
+npx wrangler secret put EMAIL_HASH_KEY
+npx wrangler secret put AWS_ACCESS_KEY_ID
+npx wrangler secret put AWS_SECRET_ACCESS_KEY
+npx wrangler secret put D1_EXPORT_TOKEN
 ```
 
 Losing `EMAIL_HASH_KEY` orphans every account (see `adr/0001`).
@@ -119,8 +120,8 @@ call. Set its base URL and API key as the Worker secrets `RESULTS_FEED_URL` and
 and survives deploys:
 
 ```sh
-npx wrangler@4.152.0 secret put RESULTS_FEED_URL
-npx wrangler@4.152.0 secret put RESULTS_FEED_KEY
+npx wrangler secret put RESULTS_FEED_URL
+npx wrangler secret put RESULTS_FEED_KEY
 ```
 
 Until both are set, the scheduled poll and the "Check for results" button do nothing
@@ -148,7 +149,7 @@ From the repo root, with the legacy database at `$LEGACY`:
 ```sh
 cargo run -p pickem-devserver -- import "$LEGACY" /tmp/pickem.sqlite3
 sqlite3 /tmp/pickem.sqlite3 .dump | grep '^INSERT INTO' > /tmp/pickem-data.sql
-cd crates/worker && npx wrangler@4.152.0 d1 execute pickem --remote --file /tmp/pickem-data.sql
+cd crates/worker && npx wrangler d1 execute pickem --remote --file /tmp/pickem-data.sql
 ```
 
 Rows only: the schema comes from the migrations, and D1 rejects the dump's
@@ -161,11 +162,11 @@ HMAC-SHA256 of the trimmed, lowercased address under `EMAIL_HASH_KEY`, in hex.
 Reading the key into a variable keeps it out of shell history:
 
 ```sh
-npx wrangler@4.152.0 d1 execute pickem --remote --command "SELECT legacy_username, display_name FROM app_user"
+npx wrangler d1 execute pickem --remote --command "SELECT legacy_username, display_name FROM app_user"
 read -rs KEY
 printf '%s' 'player@example.com' | openssl dgst -sha256 -hmac "$KEY" | awk '{print $NF}'
 unset KEY
-npx wrangler@4.152.0 d1 execute pickem --remote \
+npx wrangler d1 execute pickem --remote \
   --command "UPDATE app_user SET email_hash = '<digest>' WHERE legacy_username = '<legacy_username>'"
 ```
 
@@ -189,7 +190,7 @@ deploy production. Its config is the `[env.staging]` section of
    `STAGING_ACCESS_AUD`.
 4. After the first staging deploy, set `EMAIL_HASH_KEY` on the staging Worker
    to the production value, so copied accounts match:
-   `npx wrangler@4.152.0 secret put EMAIL_HASH_KEY --env staging`.
+   `npx wrangler secret put EMAIL_HASH_KEY --env staging`.
 
 Pushing a tag named `refresh-staging-*` (e.g.
 `git tag refresh-staging-YYYY-MM-DD && git push origin refresh-staging-YYYY-MM-DD`)

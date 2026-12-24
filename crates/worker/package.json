@@ -1,0 +1,12 @@
+{
+  "name": "pickem-worker-tools",
+  "private": true,
+  "version": "0.0.0",
+  "devDependencies": {
+    "wrangler": "4.152.0"
+  },
+  "overrides": {
+    "undici": "7.30.2",
+    "ws": "8.23.0"
+  }
+}

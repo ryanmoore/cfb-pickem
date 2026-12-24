@@ -6,6 +6,9 @@ on:
   push:
     tags: ["refresh-staging-*"]
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-staging
   cancel-in-progress: false
@@ -14,8 +17,6 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # Every write below goes to this database; the job aborts if it is not
       # the staging one.
       TARGET_DB: pickem-staging
@@ -23,16 +24,23 @@ jobs:
       run:
         working-directory: crates/worker
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
+      - run: npm ci --ignore-scripts
+
       - name: Replace staging data with a copy of production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           test "$TARGET_DB" = pickem-staging || { echo "refusing to write to $TARGET_DB"; exit 1; }
-          W="npx --yes wrangler@4.152.0"
+          W="npx wrangler"
           dump="$RUNNER_TEMP/prod.sql"
 
           $W d1 export pickem --remote --output "$dump"
@@ -49,9 +57,12 @@ jobs:
           $W d1 execute "$TARGET_DB" --remote --env staging --file "$dump"
 
       - name: Compare row counts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           counts="SELECT 'app_user' AS t, count(*) AS n FROM app_user UNION ALL SELECT 'season', count(*) FROM season UNION ALL SELECT 'game', count(*) FROM game UNION ALL SELECT 'pick', count(*) FROM pick"
           echo "production"
-          npx --yes wrangler@4.152.0 d1 execute pickem --remote --command "$counts"
+          npx wrangler d1 execute pickem --remote --command "$counts"
           echo "staging"
-          npx --yes wrangler@4.152.0 d1 execute pickem-staging --remote --env staging --command "$counts"
+          npx wrangler d1 execute pickem-staging --remote --env staging --command "$counts"
