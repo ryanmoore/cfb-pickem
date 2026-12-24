@@ -1,14 +1,8 @@
-db.sqlite3
+*.sqlite3
 .idea
 
 # Rust
 /target
-
-**/__pycache__
-staticfiles
-.ropeproject
-static
-.python-version
 
 # Frontend
 frontend/node_modules
