@@ -38,19 +38,9 @@ function StandingsList({ year }: { year: number }) {
     <>
       <div className="legend-row">
         <ul className="legend" aria-hidden>
-          {showDetail ? (
-            <>
-              <li><i className="bw" />Bowls won</li>
-              <li><i className="pw" />Playoff won</li>
-              <li><i className="bl" />Bowls pending</li>
-              <li><i className="pl" />Playoff pending</li>
-            </>
-          ) : (
-            <>
-              <li><i className="bw" />Won</li>
-              <li><i className="bl" />Still possible</li>
-            </>
-          )}
+          <li><i className="bw" />Won</li>
+          <li><i className="bl" />Possible</li>
+          {showDetail && <li><i className="po" />Playoff</li>}
         </ul>
         {hasPlayoff && (
           <label className="breakdown">
@@ -88,7 +78,6 @@ function StandingsList({ year }: { year: number }) {
                 <td className="who">
                   {s.display_name}
                   {you && <small>You</small>}
-                  {split && <small className="bp">bowls {fmt(s.bowls)} · playoff {fmt(s.playoff)}</small>}
                 </td>
                 {split && <td className="num opt">{fmt(s.bowls)}</td>}
                 {split && <td className="num opt">{fmt(s.playoff)}</td>}
@@ -110,6 +99,9 @@ function StandingsList({ year }: { year: number }) {
                       </>
                     )}
                   </div>
+                  {split && showDetail && (
+                    <small className="bp">{fmt(s.bowls)} pts from bowls + {fmt(s.playoff)} from playoff</small>
+                  )}
                 </td>
               </tr>
             );
