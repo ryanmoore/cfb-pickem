@@ -2,7 +2,10 @@
 # and are never written here: EMAIL_HASH_KEY, AWS_ACCESS_KEY_ID,
 # AWS_SECRET_ACCESS_KEY, D1_EXPORT_TOKEN, RESULTS_FEED_URL, RESULTS_FEED_KEY. See docs/deploy.md.
 # Values wrapped in double underscores are filled from GitHub repository
-# variables by the deploy workflow.
+# variables by the deploy workflow, which first builds the frontend and runs
+# `worker-build --release` here. There is no [build] command, because wrangler
+# would run it, and every dependency's build script, with the Cloudflare token
+# in its environment.
 name = "pickem"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-08-01"
@@ -11,9 +14,6 @@ routes = [{ pattern = "__PICKEM_HOSTNAME__", custom_domain = true }]
 # subdomain to exist, or Cloudflare refuses the cron trigger.
 workers_dev = false
 preview_urls = false
-
-[build]
-command = "worker-build --release"
 
 # The Worker runs first only for the API and the login redirect; every other
 # path is served from the built frontend, with unknown paths falling back to
@@ -51,9 +51,9 @@ S3_PREFIX = "pickem"
 
 # Staging: a separate Worker and database, deployed from the `staging` branch.
 # Wrangler does not inherit routes, vars, d1_databases or triggers into a named
-# environment, so each is set here; assets, build and observability are
-# inherited. There is no cron, so the backup's S3, account and database-id vars
-# are omitted. EMAIL_HASH_KEY is set by hand on this Worker.
+# environment, so each is set here; assets and observability are inherited.
+# There is no cron, so the backup's S3, account and database-id vars are
+# omitted. EMAIL_HASH_KEY is set by hand on this Worker.
 [env.staging]
 name = "pickem-staging"
 routes = [{ pattern = "__STAGING_HOSTNAME__", custom_domain = true }]
